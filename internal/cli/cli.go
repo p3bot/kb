@@ -1,0 +1,172 @@
+// Package cli is kb's command tree. It parses arguments, calls docstore and the
+// config, and prints their results, notices, and errors.
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+
+	"github.com/p3bot/x/clikit/fault"
+	"github.com/p3bot/x/clikit/interrupt"
+	"github.com/p3bot/x/clikit/mode"
+	"github.com/p3bot/x/clikit/output"
+	"github.com/p3bot/x/clikit/version"
+	"github.com/p3bot/x/clikit/xdg"
+	"github.com/p3bot/x/doc/docstore"
+	"github.com/p3bot/x/git/githost"
+
+	"github.com/p3bot/kb/internal/render"
+)
+
+// system is the process state a run reads, captured once so that a test can
+// supply its own.
+type system struct {
+	stdout io.Writer
+	stderr io.Writer
+	mode   mode.Env
+	dirs   xdg.Env
+	// host is also where the environment of every git run comes from.
+	host       githost.Env
+	hostname   func() (string, error)
+	pid        int
+	version    version.Info
+	openStores func(docstore.Options) (stores, error)
+}
+
+// stores is the operations of docstore.Stores that kb's commands use.
+type stores interface {
+	ListStores(ctx context.Context) ([]docstore.StoreStatus, error)
+}
+
+func openDocstore(opts docstore.Options) (stores, error) { return docstore.New(opts) }
+
+func processSystem() system {
+	return system{
+		stdout:     os.Stdout,
+		stderr:     os.Stderr,
+		mode:       mode.ProcessEnv(),
+		dirs:       xdg.ProcessEnv(),
+		host:       githost.ProcessEnv(),
+		hostname:   os.Hostname,
+		pid:        os.Getpid(),
+		version:    version.Resolve(""),
+		openStores: openDocstore,
+	}
+}
+
+// app is the state of one run.
+type app struct {
+	sys    system
+	stdout *stickyWriter
+	log    *slog.Logger
+	debug  bool
+	// started reports that a command's own code ran, so that an error before
+	// it is one of the command line.
+	started bool
+	reply   reply
+}
+
+// reply is what a command prints. A command that fails after it took effect
+// returns one with its error.
+type reply struct {
+	// out goes to stdout. Nil prints nothing.
+	out output.TextRenderer
+	// notices follow on stderr, then hint when it is not empty.
+	notices []render.Notice
+	hint    string
+}
+
+func newApp(sys system) *app {
+	return &app{sys: sys, stdout: &stickyWriter{w: sys.stdout}, log: slog.New(slog.DiscardHandler)}
+}
+
+// Execute runs kb with the process's arguments. Every error it returns has been
+// printed, and carries its exit code.
+func Execute(ctx context.Context) error {
+	a := newApp(processSystem())
+	return a.execute(ctx, a.newRoot(), os.Args[1:])
+}
+
+// execute runs root and prints the reply, its notices, and then the error.
+func (a *app) execute(ctx context.Context, root *cobra.Command, args []string) error {
+	root.SetArgs(args)
+	root.SetOut(a.stdout)
+	root.SetErr(a.sys.stderr)
+	cmd, err := root.ExecuteContextC(ctx)
+	if a.stdout.err != nil && errors.Is(err, a.stdout.err) {
+		// Cobra returns a failed write of the version, which is reported below.
+		err = nil
+	}
+	if err != nil && !a.started && !isCoded(err) {
+		err = fault.CodeInvalidArgument.New(err.Error(), parseFix(cmd, err)).WithCause(err)
+	}
+
+	// kb writes no ANSI and has no output modes, so it never detects them.
+	out := output.New(a.stdout, a.sys.stderr, mode.Modes{})
+	writeErr := out.Data(a.reply.out)
+	if a.stdout.err != nil {
+		writeErr = a.stdout.err
+	}
+	if writeErr != nil {
+		err = errors.Join(err, fault.CodeUnknown.New(fmt.Sprintf("cannot write to stdout: %v", writeErr),
+			"check where stdout goes; the command itself may have taken effect").WithCause(writeErr))
+	}
+	for _, n := range a.reply.notices {
+		out.Notice(n.String())
+	}
+	if a.reply.hint != "" {
+		out.Notice(a.reply.hint)
+	}
+	if err == nil {
+		return nil
+	}
+
+	if !isCoded(err) {
+		err = fault.CodeUnknown.New(err.Error(), "run the command again with --debug to see what it did").WithCause(err)
+	}
+	err = interrupt.Outcome(ctx, err)
+	a.log.Debug("command failed", "command", cmd.CommandPath(), "code", fault.Payload(err).Code)
+	if a.reply.out != nil || len(a.reply.notices) > 0 {
+		// The reply holds what docstore's own result on the error says. Without
+		// a reply that result stays, so that out reports it as not shown.
+		err = fault.WithResult(err, nil)
+	}
+	return out.Err(err)
+}
+
+// parseFix returns the fix of an error the parser raised for cmd.
+func parseFix(cmd *cobra.Command, err error) string {
+	help := "run " + cmd.CommandPath() + " --help"
+	if _, ok := errors.AsType[*pflag.NotExistError](err); ok && !cmd.HasSubCommands() {
+		return "put -- before a value that starts with a dash, or " + help
+	}
+	return help
+}
+
+func isCoded(err error) bool {
+	var coded fault.Coder
+	return errors.As(err, &coded)
+}
+
+// stickyWriter keeps the first write error, since Cobra writes help and the
+// version without checking.
+type stickyWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (s *stickyWriter) Write(p []byte) (int, error) {
+	if s.err != nil {
+		return 0, s.err
+	}
+	n, err := s.w.Write(p)
+	s.err = err
+	return n, err
+}
