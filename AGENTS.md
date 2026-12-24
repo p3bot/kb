@@ -6,8 +6,12 @@ Guidance for AI agents working in this repository. `kb` is the p3bot agent knowl
 
 | Command | Behaviour |
 | --- | --- |
-| `kb`, `kb store`, `kb store config`, `kb config`, `kb help [<command>...]` | Help on stdout |
+| `kb`, `kb meta`, `kb store`, `kb store config`, `kb config`, `kb help [<command>...]` | Help on stdout |
 | `kb --version` | `kb version <version>`, from build info through `clikit/version` |
+| `kb get <document> [<attachment>]` | The document's committed bytes, or the path of a copy of the attachment |
+| `kb list [<store>:[<dir>]] [--recursive]` | Subdirectories, then documents by order key, as TSV. 25 rows by default |
+| `kb search <terms>... [--store S]...` | The documents that hold every word, best first, as TSV. 10 rows by default |
+| `kb meta get <document> [<field>] [--staged]` | Label-value pairs, or one field's exact value |
 | `kb store init <repo> [--name N] [--alias A]`, `kb store init --local <name>` | Creates a store and prints its name |
 | `kb store register <repo> [--alias A]` | Adds an existing hosted store to this machine and prints its name |
 | `kb store list [--fields F]`, `kb store get <store>` | The registered stores as TSV; one store as label-value pairs |
@@ -18,6 +22,8 @@ Guidance for AI agents working in this repository. `kb` is the p3bot agent knowl
 | `kb config get [<key>]` | The saved value, or an empty line when none is saved; with no key, the config file as it is |
 | `kb config set <key> <value>` | Saves a setting and prints its new value |
 | `kb config unset <key>` | Removes a setting and prints the value that now applies |
+
+The four document reads take `--refresh`. `list` and `search` take `--limit`, `--next`, and `--fields`.
 
 Add a command in the change that builds it, never a stub. Command names, flags, exit codes, error codes, notice tokens, and text fields are a contract once released: additions are minor, removals and renames major.
 
@@ -55,6 +61,8 @@ Tests never touch the real machine or the network. `internal/cli` tests drive `a
 - A listing is an `output.Table` whose selection comes from `render.Fields`, which makes it headerless TSV. Label-value output is `render.Pairs`. Both print a tab, CR, or LF in a value as a space, and any other control character as a visible escape. Join a list with commas before it is rendered. Print times with `render.Time` and durations with `duration.Format`
 - Print a store by its `AddressName`. When that is its alias, an address printed with it is not portable, so add `render.Aliased` for the stores of the addresses printed. `kb store list` and `kb store get` are the exception: they print the real name and the alias as separate fields and no document address, so they take no `aliased:` notice. Nor does `kb store forget`, since the alias is gone: its `removed:` notice gives the real name
 - Print what docstore found of its hosts with `render.StoreNotices`, on success and on failure
+- A document read gathers the notices of its docstore calls in a `reading` and ends with `reading.finish`, on success and on failure. It prints each store's notices once, adds `render.Aliased` for the stores in `reading.named`, and applies `--refresh`. A store counts only when it can affect what is printed: `reading.dependOnly` drops the failures of the others. Only the first call of a command syncs a store: read it again through `reading.settled`, as `reading.schema` does
+- Name a document in output with `documentName`: its address, or its id when it has none, as a document never committed has. `meta get` prints the id as that document's `address` too
 - A notice is `<token>: <message>`. Tokens are constants in `internal/render`; declare one in the change that first prints it
 
 ## Errors
@@ -64,6 +72,8 @@ Tests never touch the real machine or the network. `internal/cli` tests drive `a
 - Give a command its positionals with `arguments`, and a required flag with Cobra's `MarkFlagRequired`. A missing one is `INPUT_REQUIRED`. `setup` refuses any flag given an empty value, so a command never sees one
 - `vocabulary` in `internal/cli/docstore.go` holds the commands docstore names in its fixes. Set a template in the change that adds its command, and not before
 - A command that tries several stores prints one `<verb>_failed:` line for each that failed, with its code, reason, and fix, and returns `fault.Rollup`'s error. kb adds no roll-up rule
+- Under `--refresh` a store served stale is a failure, whose error replaces the result, `NOT_FOUND`, `AMBIGUOUS`, and a refused field name, since only a fresh read settles those. Any other error stands. Wrap `errNoField` in a refusal that a stale schema could cause
+- `withFix` gives an error another fix and keeps all else. Use it only when kb knows a better next action than x does
 
 ## Config
 
@@ -73,6 +83,10 @@ Tests never touch the real machine or the network. `internal/cli` tests drive `a
 - A per-store setting is saved under `Store.AddressName`. Which saved keys apply to a store is docstore's rule, repeated in `target.go` because docstore does not report the key; `TestGetMatchesDocstore` compares the two
 - `kb store alias` and `kb store forget` never change a saved setting. `affected.go` finds the keys their one `settings:` notice names, by the rules in `target.go`
 - There is no key for the agent root, and kb stores no token. `docstore.DefaultLayout` and the environment docstore reads decide those
+
+## Working directory
+
+The cwd's git remote only orders the candidates of an ambiguous input. It is read with a time limit, only for an input that names no store, and a failure to read it is a `--debug` line. No store is ever chosen from the cwd.
 
 ## Dependencies
 

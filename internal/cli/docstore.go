@@ -20,6 +20,10 @@ func vocabulary() docstore.Vocabulary {
 		return gitlock.Template{Words: append([]string{"kb"}, words...)}
 	}
 	return docstore.Vocabulary{
+		Get:             command("get"),
+		Search:          command("search"),
+		List:            command("list"),
+		MetaGet:         command("meta", "get"),
 		StoreInit:       command("store", "init", "--local"),
 		StoreInitHosted: command("store", "init"),
 		StoreRegister:   command("store", "register"),
@@ -50,7 +54,7 @@ func (a *app) openStores() (config.Config, stores, error) {
 	if err != nil {
 		return config.Config{}, nil, err
 	}
-	opened, err := a.open(layout, cfg)
+	opened, err := a.open(layout, cfg.Settings())
 	return cfg, opened, err
 }
 
@@ -67,9 +71,8 @@ func registered(ctx context.Context, opened stores) ([]docstore.Store, error) {
 	return out, nil
 }
 
-// open returns the stores of l under the settings of cfg.
-func (a *app) open(l docstore.Layout, cfg config.Config) (stores, error) {
-	settings := cfg.Settings()
+// open returns the stores of l under settings.
+func (a *app) open(l docstore.Layout, settings docstore.Settings) (stores, error) {
 	settings.Vocabulary = vocabulary()
 	host, err := a.sys.hostname()
 	if err != nil {

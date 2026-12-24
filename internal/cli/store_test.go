@@ -224,9 +224,8 @@ func TestAliasSettings(t *testing.T) {
 	has(t, m.run("store", "alias", "main", "next"), "stores.main.sync-ttl "+kept, "stores.next.sync-ttl is now in force for store next")
 }
 
-// commitConfig replaces the config.cue at the head of the repository in dir, or
-// removes it when text is empty.
-func commitConfig(m *machine, dir, text string) {
+// gitIn returns a function that runs git in dir and returns what it prints.
+func gitIn(m *machine, dir string) func(stdin string, args ...string) string {
 	m.t.Helper()
 	// gitcli drops the GIT_ variables, such as GIT_DIR, that would send these
 	// writes to another repository.
@@ -235,16 +234,42 @@ func commitConfig(m *machine, dir, text string) {
 		m.t.Fatal(err)
 	}
 	signature := &gitcli.Signature{Name: "T", Email: "t@example.com"}
-	git := func(stdin string, args ...string) string {
+	index := filepath.Join(m.t.TempDir(), "index")
+	return func(stdin string, args ...string) string {
 		m.t.Helper()
 		out, err := runner.Run(context.Background(), gitcli.Command{
-			Dir: dir, Args: args, Stdin: strings.NewReader(stdin), Author: signature, Committer: signature,
+			Dir: dir, Args: args, Stdin: strings.NewReader(stdin), Author: signature, Committer: signature, IndexFile: index,
 		})
 		if err != nil {
 			m.t.Fatalf("git %v: %v", args, err)
 		}
 		return strings.TrimSpace(string(out))
 	}
+}
+
+// commitFile writes one file under .docstore/ in the repository in dir.
+func commitFile(m *machine, dir, name, text string) {
+	m.t.Helper()
+	git := gitIn(m, dir)
+	git("", "read-tree", "HEAD")
+	git("", "update-index", "--add", "--cacheinfo", "100644,"+git(text, "hash-object", "-w", "--stdin")+",.docstore/"+name)
+	git("", "update-ref", "HEAD", git("", "commit-tree", git("", "write-tree"), "-p", "HEAD", "-m", "test"))
+}
+
+// removeFile removes one file under .docstore/ in the repository in dir.
+func removeFile(m *machine, dir, name string) {
+	m.t.Helper()
+	git := gitIn(m, dir)
+	git("", "read-tree", "HEAD")
+	git("0 "+strings.Repeat("0", 40)+"\t.docstore/"+name+"\n", "update-index", "--index-info")
+	git("", "update-ref", "HEAD", git("", "commit-tree", git("", "write-tree"), "-p", "HEAD", "-m", "test"))
+}
+
+// commitConfig replaces the config.cue at the head of the repository in dir, or
+// removes it when text is empty.
+func commitConfig(m *machine, dir, text string) {
+	m.t.Helper()
+	git := gitIn(m, dir)
 	name := "config.cue"
 	if text == "" {
 		name = "other.txt"
@@ -313,6 +338,18 @@ func (s stub) Register(_ context.Context, address, alias string) (docstore.Regis
 }
 func (s stub) Forget(context.Context, string) (docstore.ForgottenStore, error) {
 	return s.forgotten, s.err
+}
+func (s stub) Get(_ context.Context, in docstore.Input) (docstore.Content, error) {
+	s.ask(in)
+	return docstore.Content{}, s.err
+}
+func (s stub) List(_ context.Context, req docstore.ListRequest) (docstore.Page[docstore.Entry], error) {
+	s.ask(req)
+	return docstore.Page[docstore.Entry]{}, s.err
+}
+func (s stub) Search(_ context.Context, req docstore.SearchRequest) (docstore.Page[docstore.Document], error) {
+	s.ask(req)
+	return docstore.Page[docstore.Document]{}, s.err
 }
 func (s stub) ListStores(context.Context) ([]docstore.StoreStatus, error) { return s.listed, nil }
 func (s stub) Details(context.Context, string) (docstore.StoreDetails, error) {

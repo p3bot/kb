@@ -50,23 +50,13 @@ func (a *app) sync(ctx context.Context, args []string) (reply, error) {
 	var found []docstore.Notice
 	for i, o := range outcomes {
 		tried[i] = attempt{store: o.Store, synced: o.LastSync, err: o.Err}
-		n := docstore.Notice{Store: o.Store, MovedFrom: o.MovedFrom, LastSync: o.LastSync}
-		// Any other cause is only the failure, and no read was served stale.
-		if o.Err != nil && fault.Payload(o.Err).Code == docstore.CodeRepoReplaced.String() {
-			n.Cause = o.Err
-		}
-		found = append(found, n)
+		found = append(found, withoutStale(docstore.Notice{Store: o.Store, MovedFrom: o.MovedFrom, LastSync: o.LastSync, Cause: o.Err}))
 	}
 	out, fieldsErr := attemptTable(tried, "name", "result", "synced")
 	if fieldsErr != nil {
 		return reply{}, fieldsErr
 	}
-	failures, rolledUp := rollUp(tried, render.TokenSyncFailed, fault.Rollup{
-		Summary: "stores not synced",
-		Retry: func(names []string) string {
-			return "run " + vocabulary().Sync.Expand(strings.Join(names, " "))
-		},
-	})
+	failures, rolledUp := rollUpSync(len(tried), tried)
 	if err == nil {
 		err = rolledUp
 	}
@@ -95,7 +85,7 @@ func (a *app) reindex(ctx context.Context, _ []string) (reply, error) {
 	if fieldsErr != nil {
 		return reply{}, fieldsErr
 	}
-	failures, rolledUp := rollUp(tried, render.TokenReindexFailed, fault.Rollup{Summary: "stores not reindexed"})
+	failures, rolledUp := rollUp(len(tried), tried, render.TokenReindexFailed, fault.Rollup{Summary: "stores not reindexed"})
 	if err == nil {
 		err = rolledUp
 	}
@@ -123,9 +113,28 @@ func attemptTable(tried []attempt, columns ...string) (output.Table, error) {
 	}), nil
 }
 
-// rollUp returns one notice of token for each store that failed, and the
-// command's error.
-func rollUp(tried []attempt, token render.Token, r fault.Rollup) ([]render.Notice, error) {
+// withoutStale drops from n a cause that is told as a failure to sync, and so is
+// not a read served stale. A replaced repository keeps its own notice.
+func withoutStale(n docstore.Notice) docstore.Notice {
+	if n.Cause != nil && fault.Payload(n.Cause).Code != docstore.CodeRepoReplaced.String() {
+		n.Cause = nil
+	}
+	return n
+}
+
+// rollUpSync is rollUp for stores that were to be synced.
+func rollUpSync(requested int, tried []attempt) ([]render.Notice, error) {
+	return rollUp(requested, tried, render.TokenSyncFailed, fault.Rollup{
+		Summary: "stores not synced",
+		Retry: func(names []string) string {
+			return "run " + vocabulary().Sync.Expand(strings.Join(names, " "))
+		},
+	})
+}
+
+// rollUp returns one notice of token for each store of tried that failed, and
+// the command's error over the number of stores requested.
+func rollUp(requested int, tried []attempt, token render.Token, r fault.Rollup) ([]render.Notice, error) {
 	var notices []render.Notice
 	var failures []fault.ItemFailure
 	for _, t := range tried {
@@ -137,7 +146,7 @@ func rollUp(tried []attempt, token render.Token, r fault.Rollup) ([]render.Notic
 		notices = append(notices, render.Noticef(token, "%s: %s: %s; fix: %s", t.store.AddressName, p.Code, p.Message, p.Fix))
 		failures = append(failures, fault.ItemFailure{Item: t.store.AddressName, Err: err})
 	}
-	return notices, r.Err(len(tried), failures)
+	return notices, r.Err(requested, failures)
 }
 
 func aliasedAttempts(tried []attempt) []render.Notice {

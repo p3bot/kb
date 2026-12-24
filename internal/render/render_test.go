@@ -9,6 +9,7 @@ import (
 
 	"github.com/p3bot/x/clikit/fault"
 	"github.com/p3bot/x/clikit/output"
+	"github.com/p3bot/x/doc/docformat"
 	"github.com/p3bot/x/doc/docstore"
 )
 
@@ -43,6 +44,30 @@ func TestValuesStayOnOneLine(t *testing.T) {
 		if got := text(t, tc.out); got != tc.want {
 			t.Errorf("%s = %q, want %q", name, got, tc.want)
 		}
+	}
+}
+
+func TestFieldValues(t *testing.T) {
+	t.Parallel()
+	row, err := docformat.DecodeRow([]byte("text: \"a\\tb\"\nlist: [\"x\", 2, {k: \"v\"}]\nempty: []\nnumber: 1.5\nflag: true\nnothing: null\nstruct: {k: 1}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"text": "a\tb", "list": `x,2,{k: "v"}`, "empty": "", "number": "1.5", "flag": "true", "nothing": "null", "struct": "{k: 1}", "absent": "",
+	} {
+		if got := Field(row[name]); got != want {
+			t.Errorf("Field(%s) = %q, want %q", name, got, want)
+		}
+	}
+	if got := text(t, Lines(FieldItems(row["list"]))); got != "x\n2\n{k: \"v\"}\n" {
+		t.Errorf("items = %q", got)
+	}
+	if got := text(t, Lines{"a\tb\r\nc\x1b", ""}); got != "a\tb\r\nc\x1b\n\n" {
+		t.Errorf("lines = %q, want them exact", got)
+	}
+	if got := text(t, Lines(nil)); got != "" {
+		t.Errorf("no lines = %q", got)
 	}
 }
 

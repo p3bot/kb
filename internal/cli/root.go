@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -28,7 +29,9 @@ Environment: KB_DEBUG=1 is --debug.`
 )
 
 func (a *app) newRoot() *cobra.Command {
-	root := group("kb", "Agent knowledge base", a.newStoreCmd(), a.newSyncCmd(), a.newReindexCmd(), a.newConfigCmd())
+	root := group("kb", "Agent knowledge base",
+		a.newGetCmd(), a.newListCmd(), a.newSearchCmd(), a.newMetaCmd(),
+		a.newStoreCmd(), a.newSyncCmd(), a.newReindexCmd(), a.newConfigCmd())
 	root.Long = rootLong
 	root.SilenceErrors = true
 	root.SilenceUsage = true
@@ -176,7 +179,7 @@ func checkEmptyFlags(cmd *cobra.Command) error {
 	var empty []string
 	cmd.Flags().Visit(func(f *pflag.Flag) {
 		list, isList := f.Value.(pflag.SliceValue)
-		if f.Value.String() == "" || (isList && len(list.GetSlice()) == 0) {
+		if f.Value.String() == "" || (isList && (len(list.GetSlice()) == 0 || slices.Contains(list.GetSlice(), ""))) {
 			empty = append(empty, "--"+f.Name)
 		}
 	})

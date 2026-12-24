@@ -35,6 +35,7 @@ type system struct {
 	// host is also where the environment of every git run comes from.
 	host       githost.Env
 	hostname   func() (string, error)
+	getwd      func() (string, error)
 	pid        int
 	version    version.Info
 	openStores func(docstore.Options) (stores, error)
@@ -53,6 +54,11 @@ type stores interface {
 	Forget(ctx context.Context, store string) (docstore.ForgottenStore, error)
 	Sync(ctx context.Context, stores ...string) ([]docstore.SyncOutcome, error)
 	Reindex(ctx context.Context, stores ...string) ([]docstore.ReindexOutcome, error)
+	Get(ctx context.Context, in docstore.Input) (docstore.Content, error)
+	GetAttachment(ctx context.Context, in docstore.Input, name string) (docstore.AttachmentCopy, error)
+	List(ctx context.Context, req docstore.ListRequest) (docstore.Page[docstore.Entry], error)
+	Search(ctx context.Context, req docstore.SearchRequest) (docstore.Page[docstore.Document], error)
+	MetaGet(ctx context.Context, in docstore.Input) (docstore.Metadata, error)
 }
 
 func openDocstore(opts docstore.Options) (stores, error) { return docstore.New(opts) }
@@ -65,6 +71,7 @@ func processSystem() system {
 		dirs:       xdg.ProcessEnv(),
 		host:       githost.ProcessEnv(),
 		hostname:   os.Hostname,
+		getwd:      os.Getwd,
 		pid:        os.Getpid(),
 		version:    version.Resolve(""),
 		openStores: openDocstore,

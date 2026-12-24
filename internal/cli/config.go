@@ -127,7 +127,7 @@ func (a *app) setting(ctx context.Context, given string) (setting, error) {
 		// Such a key works even beside a registry that cannot be read.
 		return s, nil
 	}
-	opened, err := a.open(layout, s.config)
+	opened, err := a.open(layout, s.config.Settings())
 	if err != nil {
 		return setting{}, err
 	}

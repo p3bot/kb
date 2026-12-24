@@ -8,9 +8,11 @@ package render
 import (
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/p3bot/x/clikit/output"
+	"github.com/p3bot/x/doc/docformat"
 )
 
 // Fields returns the columns of a listing: those requested with --fields, or
@@ -40,6 +42,44 @@ type Value string
 // RenderText writes v as one line.
 func (v Value) RenderText(w io.Writer) error {
 	return writeTSV(w, []string{"value"}, []string{string(v)})
+}
+
+// Lines is values written byte for byte, each ended by a line feed.
+type Lines []string
+
+// RenderText writes each value and its line feed.
+func (l Lines) RenderText(w io.Writer) error {
+	for _, line := range l {
+		if _, err := io.WriteString(w, line+"\n"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Field returns a metadata value as text: a string's contents, a list's items
+// joined with commas, any other value as CUE, and no value as "".
+func Field(v docformat.Value) string {
+	if v.Kind() == docformat.KindList {
+		return strings.Join(FieldItems(v), ",")
+	}
+	if s, ok := v.Text(); ok || v.Kind() == 0 {
+		return s
+	}
+	return v.String()
+}
+
+// FieldItems returns the items of a list value as text.
+func FieldItems(v docformat.Value) []string {
+	var out []string
+	for _, item := range v.Items() {
+		s, ok := item.Text()
+		if !ok {
+			s = item.String()
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 // Pairs is labels and their values, one pair per line with a tab between them.

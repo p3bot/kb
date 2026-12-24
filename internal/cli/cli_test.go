@@ -31,7 +31,9 @@ import (
 type machine struct {
 	t    *testing.T
 	home string
-	env  map[string]string
+	// cwd is the working directory of a run, which starts as home.
+	cwd string
+	env map[string]string
 	// open replaces docstore when it is set.
 	open func(docstore.Options) (stores, error)
 	// extend adds commands to the tree.
@@ -41,7 +43,7 @@ type machine struct {
 func newMachine(t *testing.T) *machine {
 	t.Helper()
 	home := t.TempDir()
-	return &machine{t: t, home: home, env: map[string]string{"HOME": home, "PATH": os.Getenv("PATH")}}
+	return &machine{t: t, home: home, cwd: home, env: map[string]string{"HOME": home, "PATH": os.Getenv("PATH")}}
 }
 
 func (m *machine) system(stdout, stderr io.Writer) system {
@@ -64,6 +66,7 @@ func (m *machine) system(stdout, stderr io.Writer) system {
 		},
 		host:       githost.Env{Environ: environ, LookPath: exec.LookPath},
 		hostname:   func() (string, error) { return "test", nil },
+		getwd:      func() (string, error) { return m.cwd, nil },
 		version:    version.Info{Version: "v1.2.3"},
 		openStores: open,
 	}
@@ -102,15 +105,26 @@ func (m *machine) want(stdout, stderr string, args ...string) {
 	}
 }
 
-// fails runs kb and checks the code, the exit, an empty stdout, and that the
-// error block has a message and a fix.
+// fails is failsNoted for a failure that prints no notices.
 func (m *machine) fails(code string, exit int, args ...string) result {
+	m.t.Helper()
+	got := m.failsNoted(code, exit, args...)
+	if !strings.HasPrefix(got.stderr, "Error: ") {
+		m.t.Errorf("kb %s: stderr %q starts with a notice", strings.Join(args, " "), got.stderr)
+	}
+	return got
+}
+
+// failsNoted runs kb and checks the code, the exit, an empty stdout, and that the
+// error block, after any notices, has a message and a fix.
+func (m *machine) failsNoted(code string, exit int, args ...string) result {
 	m.t.Helper()
 	got := m.run(args...)
 	if got.stdout != "" || got.exit != exit || !strings.Contains(got.stderr, "  Code:") || !strings.Contains(got.stderr, " "+code+"\n") {
 		m.t.Errorf("kb %s = %+v, want only a %s block and exit %d", strings.Join(args, " "), got, code, exit)
 	}
-	if !strings.HasPrefix(got.stderr, "Error: ") || strings.HasPrefix(got.stderr, "Error: \n") || !strings.Contains(got.stderr, "  Fix:") {
+	_, block, ok := strings.Cut("\n"+got.stderr, "\nError: ")
+	if !ok || strings.HasPrefix(block, "\n") || !strings.Contains(block, "  Fix:") {
 		m.t.Errorf("kb %s: stderr %q has no message or no fix", strings.Join(args, " "), got.stderr)
 	}
 	if strings.Count(got.stderr, "Error: ") != 1 {
