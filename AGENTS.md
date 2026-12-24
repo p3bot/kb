@@ -12,6 +12,14 @@ Guidance for AI agents working in this repository. `kb` is the p3bot agent knowl
 | `kb list [<store>:[<dir>]] [--recursive]` | Subdirectories, then documents by order key, as TSV. 25 rows by default |
 | `kb search <terms>... [--store S]...` | The documents that hold every word, best first, as TSV. 10 rows by default |
 | `kb meta get <document> [<field>] [--staged]` | Label-value pairs, or one field's exact value |
+| `kb create <store>:<dir>/<name> [--meta <field>=<value>]...` | Checks out a document that does not exist yet and prints the path of its file |
+| `kb create ... --file F\|-` | The same, checked in at once with that body, which cannot be empty. Prints as `checkin` does |
+| `kb checkout <document>`, `kb store config checkout <store>` | Copies a document, or a store's `config.cue`, to edit and prints the path of the file |
+| `kb checkout [--fields F]` | This machine's checkouts, oldest first, as TSV |
+| `kb checkin <path>` | Commits a checkout and prints the address, or prints the path of its file when the checkout is kept |
+| `kb discard <path>` | Drops a checkout and prints the address |
+| `kb diff <path>` | Unified diff of a checkout against its base |
+| `kb attach <path> <file> [--name N]` | Copies a file into a checkout and prints the markdown that links to it |
 | `kb store init <repo> [--name N] [--alias A]`, `kb store init --local <name>` | Creates a store and prints its name |
 | `kb store register <repo> [--alias A]` | Adds an existing hosted store to this machine and prints its name |
 | `kb store list [--fields F]`, `kb store get <store>` | The registered stores as TSV; one store as label-value pairs |
@@ -62,6 +70,11 @@ Tests never touch the real machine or the network. `internal/cli` tests drive `a
 - Print a store by its `AddressName`. When that is its alias, an address printed with it is not portable, so add `render.Aliased` for the stores of the addresses printed. `kb store list` and `kb store get` are the exception: they print the real name and the alias as separate fields and no document address, so they take no `aliased:` notice. Nor does `kb store forget`, since the alias is gone: its `removed:` notice gives the real name
 - Print what docstore found of its hosts with `render.StoreNotices`, on success and on failure
 - A document read gathers the notices of its docstore calls in a `reading` and ends with `reading.finish`, on success and on failure. It prints each store's notices once, adds `render.Aliased` for the stores in `reading.named`, and applies `--refresh`. A store counts only when it can affect what is printed: `reading.dependOnly` drops the failures of the others. Only the first call of a command syncs a store: read it again through `reading.settled`, as `reading.schema` does
+- `create`, `checkout`, `checkin`, `discard`, `diff`, and `attach` use the same `reading`, always without `--refresh`. Name what a checkout edits with `reading.checkoutName`, which adds its store to `reading.named` and labels a config checkout `<store>:.config`
+- `checkedIn` is the one reply of every checkin, `create --file` included. It prints the path while the checkout is still there, which `checkoutKept` reads from docstore's `kept` detail or a usage error, and otherwise the address. `committed:` depends only on `CheckedIn.Commit`
+- docstore reports a finished rebase once. Whatever command gets a `Rebase` prints `reading.rebased`, on failure too. Only `checkin` leaves the row conflicts to its error block
+- An `INTERRUPTED` fix says to run the command again. A command whose rerun could be wrong sets `reply.interrupted` from what it did: `checkedIn` for a kept or ended checkout, and `create` when docstore returned no result
+- A checkout is named only by its path. `checkoutPath` refuses an address or an id, and resolves a relative path against the cwd, as `absolute` does for every file argument
 - Name a document in output with `documentName`: its address, or its id when it has none, as a document never committed has. `meta get` prints the id as that document's `address` too
 - A notice is `<token>: <message>`. Tokens are constants in `internal/render`; declare one in the change that first prints it
 
@@ -70,7 +83,7 @@ Tests never touch the real machine or the network. `internal/cli` tests drive `a
 - Return x's coded errors unchanged. Never declare a code that docstore, gitlock, gitcli, or githost owns; build an error of kb's own from the canonical codes of `clikit/fault`, with a message and a fix that names the next action
 - An uncoded error is `INVALID_ARGUMENT` when it comes before the command's own code runs, since only the parser can have raised it, and `UNKNOWN` after
 - Give a command its positionals with `arguments`, and a required flag with Cobra's `MarkFlagRequired`. A missing one is `INPUT_REQUIRED`. `setup` refuses any flag given an empty value, so a command never sees one
-- `vocabulary` in `internal/cli/docstore.go` holds the commands docstore names in its fixes. Set a template in the change that adds its command, and not before
+- `vocabulary` in `internal/cli/docstore.go` holds the commands docstore names in its fixes. Set a template in the change that adds its command, and not before. kb's own text names a command through it too
 - A command that tries several stores prints one `<verb>_failed:` line for each that failed, with its code, reason, and fix, and returns `fault.Rollup`'s error. kb adds no roll-up rule
 - Under `--refresh` a store served stale is a failure, whose error replaces the result, `NOT_FOUND`, `AMBIGUOUS`, and a refused field name, since only a fresh read settles those. Any other error stands. Wrap `errNoField` in a refusal that a stale schema could cause
 - `withFix` gives an error another fix and keeps all else. Use it only when kb knows a better next action than x does

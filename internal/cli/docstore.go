@@ -23,7 +23,13 @@ func vocabulary() docstore.Vocabulary {
 		Get:             command("get"),
 		Search:          command("search"),
 		List:            command("list"),
+		Checkouts:       command("checkout"),
+		Checkout:        command("checkout"),
+		Checkin:         command("checkin"),
+		Discard:         command("discard"),
+		Diff:            command("diff"),
 		MetaGet:         command("meta", "get"),
+		ConfigCheckout:  command("store", "config", "checkout"),
 		StoreInit:       command("store", "init", "--local"),
 		StoreInitHosted: command("store", "init"),
 		StoreRegister:   command("store", "register"),
@@ -34,6 +40,7 @@ func vocabulary() docstore.Vocabulary {
 		Reindex:         command("reindex"),
 		ConfigSet:       command("config", "set"),
 		AliasFlag:       "--alias",
+		AttachNameFlag:  "--name",
 	}
 }
 

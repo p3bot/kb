@@ -77,7 +77,7 @@ func TestGet(t *testing.T) {
 		l.want(body, "resolved: acme:designs/go-style\n", "get", input)
 	}
 	has(t, l.fails("NOT_FOUND", 3, "get", "nosuch"), "kb search", "kb list")
-	has(t, l.fails("INVALID_ARGUMENT", 2, "get", "./designs/go-style.md"), "check it in", "discard")
+	has(t, l.fails("INVALID_ARGUMENT", 2, "get", "./designs/go-style.md"), "kb checkin <path>", "kb discard <path>")
 	has(t, l.fails("INVALID_ARGUMENT", 2, "get", "acme@v1:designs/go-style"), "pinned to a revision, which is not supported")
 	l.fails("INPUT_REQUIRED", 2, "get")
 

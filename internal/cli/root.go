@@ -31,6 +31,7 @@ Environment: KB_DEBUG=1 is --debug.`
 func (a *app) newRoot() *cobra.Command {
 	root := group("kb", "Agent knowledge base",
 		a.newGetCmd(), a.newListCmd(), a.newSearchCmd(), a.newMetaCmd(),
+		a.newCreateCmd(), a.newCheckoutCmd(), a.newCheckinCmd(), a.newDiscardCmd(), a.newDiffCmd(), a.newAttachCmd(),
 		a.newStoreCmd(), a.newSyncCmd(), a.newReindexCmd(), a.newConfigCmd())
 	root.Long = rootLong
 	root.SilenceErrors = true

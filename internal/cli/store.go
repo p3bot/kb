@@ -29,7 +29,7 @@ directory of one git repository, on GitHub or on this machine only.
 github.com/<owner>/<repo>, or its HTTPS URL.`
 
 func (a *app) newStoreCmd() *cobra.Command {
-	storeConfig := group("config", "Read a store's own config",
+	storeConfig := group("config", "Read and edit a store's own config",
 		&cobra.Command{
 			Use:   "get <store>",
 			Short: "Print a store's config.cue",
@@ -37,6 +37,7 @@ func (a *app) newStoreCmd() *cobra.Command {
 			Args:  arguments([]string{"<store>"}),
 			RunE:  a.run(a.storeConfigGet),
 		},
+		a.newStoreConfigCheckoutCmd(),
 	)
 	cmd := group("store", "Create, register, and inspect stores",
 		a.newStoreInitCmd(),
@@ -224,7 +225,7 @@ func (a *app) storeInitHosted(ctx context.Context, n docstore.NewHostedStore) (r
 	if created.Visibility == githost.VisibilityPublic {
 		notices = append(notices, render.Noticef(render.TokenPublic,
 			"anyone who can read %s can read its lock refs, which hold the holder's host and the document being edited; "+
-				"to take no locks, set policy: default: \"optimistic\" in .docstore/config.cue on the default branch of %s, with git or on the host", st.Repo, st.Repo))
+				"to take no locks, run %s, set policy: default: \"optimistic\" in the copy, and check it in", st.Repo, vocabulary().ConfigCheckout.Expand(st.AddressName)))
 	}
 	return reply{out: render.Value(st.AddressName), notices: append(notices, render.Aliased(st)...)}, err
 }

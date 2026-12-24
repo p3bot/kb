@@ -15,6 +15,8 @@ type Token string
 const (
 	TokenAlias           Token = "alias"
 	TokenAliased         Token = "aliased"
+	TokenCheckedOut      Token = "checked_out"
+	TokenCommitted       Token = "committed"
 	TokenCreated         Token = "created"
 	TokenExisting        Token = "existing"
 	TokenIncomplete      Token = "incomplete"
@@ -23,6 +25,7 @@ const (
 	TokenMoved           Token = "moved"
 	TokenNew             Token = "new"
 	TokenPublic          Token = "public"
+	TokenRebased         Token = "rebased"
 	TokenReindexFailed   Token = "reindex_failed"
 	TokenRemoved         Token = "removed"
 	TokenReplaced        Token = "replaced"
@@ -31,6 +34,7 @@ const (
 	TokenStaged          Token = "staged"
 	TokenStaleClone      Token = "stale_clone"
 	TokenSyncFailed      Token = "sync_failed"
+	TokenUnchanged       Token = "unchanged"
 )
 
 // Notice is one line on stderr about a result.

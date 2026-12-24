@@ -117,6 +117,12 @@ func Time(t time.Time) string {
 	return t.Local().Format("2006-01-02T15:04:05-07:00")
 }
 
+// commitDigits is as short as git's own short ids, and enough to name the commit.
+const commitDigits = 7
+
+// Commit shortens a commit id.
+func Commit(id string) string { return id[:min(len(id), commitDigits)] }
+
 // PageHint says which part of a longer listing was printed, and how to get the
 // next part. It is empty for a listing printed whole. offset is the number of
 // results before the page, count the number on it.

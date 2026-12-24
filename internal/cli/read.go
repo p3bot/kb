@@ -25,7 +25,7 @@ import (
 // documentHelp says what a <document> argument may be.
 const documentHelp = `<document> is an address, store:path; a full id; an alias; or a fragment of a
 path, alone or as store:fragment. A fragment must match one document, and a
-resolved: notice then gives its address.`
+notice then gives its address.`
 
 func refreshFlag(cmd *cobra.Command, refresh *bool) {
 	cmd.Flags().BoolVar(refresh, "refresh", false, "Sync the stores read first, and fail if one cannot be synced")
@@ -84,8 +84,7 @@ func (r *reading) document(res docstore.Resolution, live *docstore.LiveCheckout,
 		r.named = append(r.named, res.Store)
 	}
 	if res.New {
-		out = append(out, render.Noticef(render.TokenNew,
-			"document %s was never checked in; it has no address, and the one it was created for is not reserved until its checkin", res.Document.ID))
+		out = append(out, neverCheckedIn(res.Document.ID))
 	}
 	if live != nil {
 		n := render.Noticef(render.TokenLiveCheckout, "the document is being edited at %s, in a checkout made %s ago", live.Path, duration.Format(live.Age))
@@ -167,7 +166,8 @@ func (a *app) remote(ctx context.Context) string {
 	return first
 }
 
-// reading is what the docstore calls of one read command found of the stores.
+// reading is what the docstore calls of one command on documents found of the
+// stores.
 type reading struct {
 	opened stores
 	// settled returns the same stores for a read of one that a call on opened
@@ -180,7 +180,7 @@ type reading struct {
 	named []docstore.Store
 }
 
-// openReading opens the stores for a read. With refresh the command's first call
+// openReading opens the stores for a command on documents. With refresh the command's first call
 // syncs every store that it covers.
 func (a *app) openReading(refresh bool) (*reading, error) {
 	layout, err := docstore.DefaultLayout(a.sys.dirs)

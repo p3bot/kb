@@ -103,15 +103,15 @@ func TestStoreUsage(t *testing.T) {
 	for _, args := range [][]string{
 		{"init", "--local", "a", "--alias", "b"}, {"init", "--local", "a", "--name", "b"},
 		{"register", "gitlab.com/o/r"}, {"init", "gitlab.com/o/r"}, {"alias", "a", "b", "--clear"},
-		{"rename", "a", "b"}, {"tag"}, {"remote"}, {"config", "checkout", "a"},
+		{"rename", "a", "b"}, {"tag"}, {"remote"},
 	} {
 		m.fails("INVALID_ARGUMENT", 2, append([]string{"store"}, args...)...)
 	}
 	has(t, m.fails("INVALID_ARGUMENT", 2, "store", "register", "https://gitlab.com/o/r.git"), "not supported yet")
-	for _, args := range [][]string{{"init"}, {"init", "--local"}, {"register"}, {"alias", "a"}, {"alias", "--clear"}, {"get"}, {"forget"}, {"config", "get"}} {
+	for _, args := range [][]string{{"init"}, {"init", "--local"}, {"register"}, {"alias", "a"}, {"alias", "--clear"}, {"get"}, {"forget"}, {"config", "get"}, {"config", "checkout"}} {
 		m.fails("INPUT_REQUIRED", 2, append([]string{"store"}, args...)...)
 	}
-	for _, args := range [][]string{{"get", "a"}, {"forget", "a"}, {"alias", "a", "b"}, {"config", "get", "a"}} {
+	for _, args := range [][]string{{"get", "a"}, {"forget", "a"}, {"alias", "a", "b"}, {"config", "get", "a"}, {"config", "checkout", "a"}} {
 		has(t, m.fails("NOT_FOUND", 3, append([]string{"store"}, args...)...), "kb store list")
 	}
 	m.fails("INVALID_ARGUMENT", 2, "reindex", "a")
@@ -314,6 +314,11 @@ type stub struct {
 	details    docstore.StoreDetails
 	synced     []docstore.SyncOutcome
 	reindexed  []docstore.ReindexOutcome
+	checkedOut docstore.Checkout
+	checkouts  []docstore.CheckoutStatus
+	checkedIn  docstore.CheckedIn
+	discarded  docstore.Discarded
+	diff       docstore.Diff
 	err        error
 	// asked, when set, receives what InitHosted or Register was called with.
 	asked func(any)
@@ -361,6 +366,26 @@ func (s stub) Sync(context.Context, ...string) ([]docstore.SyncOutcome, error) {
 func (s stub) Reindex(context.Context, ...string) ([]docstore.ReindexOutcome, error) {
 	return s.reindexed, s.err
 }
+
+func (s stub) Create(context.Context, string, ...docstore.FieldValue) (docstore.Checkout, error) {
+	return s.checkedOut, s.err
+}
+func (s stub) Checkout(context.Context, docstore.Input) (docstore.Checkout, error) {
+	return s.checkedOut, s.err
+}
+func (s stub) ListCheckouts(context.Context) ([]docstore.CheckoutStatus, error) {
+	return s.checkouts, s.err
+}
+func (s stub) CreateWithBody(context.Context, string, []byte, ...docstore.FieldValue) (docstore.CheckedIn, error) {
+	return s.checkedIn, s.err
+}
+func (s stub) Checkin(context.Context, string) (docstore.CheckedIn, error) {
+	return s.checkedIn, s.err
+}
+func (s stub) Discard(context.Context, string) (docstore.Discarded, error) {
+	return s.discarded, s.err
+}
+func (s stub) Diff(context.Context, string) (docstore.Diff, error) { return s.diff, s.err }
 
 func withStub(t *testing.T, s stub) *machine {
 	t.Helper()
@@ -445,8 +470,7 @@ func TestHostedInit(t *testing.T) {
 	made.Visibility = githost.VisibilityPublic
 	got := withStub(t, stub{created: made}).run("store", "init", "github.com/acme/kb")
 	has(t, got, created, "public: ", "holder's host", "the document being edited",
-		"set policy: default: \"optimistic\" in .docstore/config.cue on the default branch of github.com/acme/kb, with git or on the host\n")
-	hasNot(t, got, "config checkout")
+		"run kb store config checkout acme, set policy: default: \"optimistic\" in the copy, and check it in\n")
 
 	// An init that failed after it took effect still says what it made.
 	err := fault.WithResult(errors.New("disk full"), made)

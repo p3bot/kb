@@ -28,6 +28,7 @@ import (
 // system is the process state a run reads, captured once so that a test can
 // supply its own.
 type system struct {
+	stdin  io.Reader
 	stdout io.Writer
 	stderr io.Writer
 	mode   mode.Env
@@ -59,12 +60,22 @@ type stores interface {
 	List(ctx context.Context, req docstore.ListRequest) (docstore.Page[docstore.Entry], error)
 	Search(ctx context.Context, req docstore.SearchRequest) (docstore.Page[docstore.Document], error)
 	MetaGet(ctx context.Context, in docstore.Input) (docstore.Metadata, error)
+	Create(ctx context.Context, address string, meta ...docstore.FieldValue) (docstore.Checkout, error)
+	CreateWithBody(ctx context.Context, address string, body []byte, meta ...docstore.FieldValue) (docstore.CheckedIn, error)
+	Checkout(ctx context.Context, in docstore.Input) (docstore.Checkout, error)
+	CheckoutConfig(ctx context.Context, store string) (docstore.Checkout, error)
+	ListCheckouts(ctx context.Context) ([]docstore.CheckoutStatus, error)
+	Checkin(ctx context.Context, path string) (docstore.CheckedIn, error)
+	Discard(ctx context.Context, path string) (docstore.Discarded, error)
+	Diff(ctx context.Context, path string) (docstore.Diff, error)
+	Attach(ctx context.Context, path, source, name string) (docstore.Attached, error)
 }
 
 func openDocstore(opts docstore.Options) (stores, error) { return docstore.New(opts) }
 
 func processSystem() system {
 	return system{
+		stdin:      os.Stdin,
 		stdout:     os.Stdout,
 		stderr:     os.Stderr,
 		mode:       mode.ProcessEnv(),
@@ -98,6 +109,9 @@ type reply struct {
 	// notices follow on stderr, then hint when it is not empty.
 	notices []render.Notice
 	hint    string
+	// interrupted, when not empty, is the fix of an error that an interrupt
+	// caused. It is for a command that knows what it left behind.
+	interrupted string
 }
 
 func newApp(sys system) *app {
@@ -146,6 +160,9 @@ func (a *app) execute(ctx context.Context, root *cobra.Command, args []string) e
 	}
 
 	err = interrupt.Outcome(ctx, withCode(err))
+	if _, interrupted := errors.AsType[*interrupt.Error](err); interrupted && a.reply.interrupted != "" {
+		err = withFix(err, a.reply.interrupted)
+	}
 	a.log.Debug("command failed", "command", cmd.CommandPath(), "code", fault.Payload(err).Code)
 	if a.reply.out != nil || len(a.reply.notices) > 0 {
 		// The reply holds what docstore's own result on the error says. Without

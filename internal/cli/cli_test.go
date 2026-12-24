@@ -34,6 +34,8 @@ type machine struct {
 	// cwd is the working directory of a run, which starts as home.
 	cwd string
 	env map[string]string
+	// stdin is what a run reads from stdin.
+	stdin string
 	// open replaces docstore when it is set.
 	open func(docstore.Options) (stores, error)
 	// extend adds commands to the tree.
@@ -57,6 +59,7 @@ func (m *machine) system(stdout, stderr io.Writer) system {
 		open = openDocstore
 	}
 	return system{
+		stdin:  strings.NewReader(m.stdin),
 		stdout: stdout,
 		stderr: stderr,
 		mode:   mode.Env{LookupEnv: lookup},
