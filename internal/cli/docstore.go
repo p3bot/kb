@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -15,8 +16,20 @@ import (
 // vocabulary is the kb commands that docstore names in the fix of an error. Only
 // a command that exists may be in it.
 func vocabulary() docstore.Vocabulary {
+	command := func(words ...string) gitlock.Template {
+		return gitlock.Template{Words: append([]string{"kb"}, words...)}
+	}
 	return docstore.Vocabulary{
-		ConfigSet: gitlock.Template{Words: []string{"kb", "config", "set"}},
+		StoreInit:       command("store", "init", "--local"),
+		StoreInitHosted: command("store", "init"),
+		StoreRegister:   command("store", "register"),
+		StoreForget:     command("store", "forget"),
+		StoreAlias:      command("store", "alias"),
+		StoreList:       command("store", "list"),
+		Sync:            command("sync"),
+		Reindex:         command("reindex"),
+		ConfigSet:       command("config", "set"),
+		AliasFlag:       "--alias",
 	}
 }
 
@@ -25,6 +38,33 @@ func configFile(l docstore.Layout) config.File {
 		Path: filepath.Join(l.Config, "config.cue"),
 		Lock: filepath.Join(l.State, "config.lock"),
 	}
+}
+
+// openStores returns this machine's stores, and the config they are opened with.
+func (a *app) openStores() (config.Config, stores, error) {
+	layout, err := docstore.DefaultLayout(a.sys.dirs)
+	if err != nil {
+		return config.Config{}, nil, err
+	}
+	cfg, err := a.loadConfig(configFile(layout))
+	if err != nil {
+		return config.Config{}, nil, err
+	}
+	opened, err := a.open(layout, cfg)
+	return cfg, opened, err
+}
+
+// registered returns every registered store.
+func registered(ctx context.Context, opened stores) ([]docstore.Store, error) {
+	listed, err := opened.ListStores(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]docstore.Store, len(listed))
+	for i, st := range listed {
+		out[i] = st.Store
+	}
+	return out, nil
 }
 
 // open returns the stores of l under the settings of cfg.

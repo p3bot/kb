@@ -42,7 +42,17 @@ type system struct {
 
 // stores is the operations of docstore.Stores that kb's commands use.
 type stores interface {
+	InitLocal(ctx context.Context, n docstore.NewLocalStore) (docstore.CreatedStore, error)
+	InitHosted(ctx context.Context, n docstore.NewHostedStore) (docstore.CreatedStore, error)
+	Register(ctx context.Context, address, alias string) (docstore.RegisteredStore, error)
 	ListStores(ctx context.Context) ([]docstore.StoreStatus, error)
+	Details(ctx context.Context, store string) (docstore.StoreDetails, error)
+	ReadConfig(ctx context.Context, store string) (docstore.ConfigFile, error)
+	SetAlias(ctx context.Context, store, alias string) (docstore.Store, error)
+	ClearAlias(ctx context.Context, store string) (docstore.Store, error)
+	Forget(ctx context.Context, store string) (docstore.ForgottenStore, error)
+	Sync(ctx context.Context, stores ...string) ([]docstore.SyncOutcome, error)
+	Reindex(ctx context.Context, stores ...string) ([]docstore.ReindexOutcome, error)
 }
 
 func openDocstore(opts docstore.Options) (stores, error) { return docstore.New(opts) }
@@ -128,10 +138,7 @@ func (a *app) execute(ctx context.Context, root *cobra.Command, args []string) e
 		return nil
 	}
 
-	if !isCoded(err) {
-		err = fault.CodeUnknown.New(err.Error(), "run the command again with --debug to see what it did").WithCause(err)
-	}
-	err = interrupt.Outcome(ctx, err)
+	err = interrupt.Outcome(ctx, withCode(err))
 	a.log.Debug("command failed", "command", cmd.CommandPath(), "code", fault.Payload(err).Code)
 	if a.reply.out != nil || len(a.reply.notices) > 0 {
 		// The reply holds what docstore's own result on the error says. Without
@@ -148,6 +155,26 @@ func parseFix(cmd *cobra.Command, err error) string {
 		return "put -- before a value that starts with a dash, or " + help
 	}
 	return help
+}
+
+// withCode returns err, as UNKNOWN when it has no code.
+func withCode(err error) error {
+	if isCoded(err) {
+		return err
+	}
+	return fault.CodeUnknown.New(err.Error(), "run the command again with --debug to see what it did").WithCause(err)
+}
+
+// resultOf returns what an operation that returned v and err did: v when it
+// succeeded, or the result that its error carries. It reports false when it did
+// nothing.
+func resultOf[T any](v T, err error) (T, bool) {
+	if err == nil {
+		return v, true
+	}
+	carried, _, _ := fault.Result(err)
+	result, ok := carried.(T)
+	return result, ok
 }
 
 func isCoded(err error) bool {

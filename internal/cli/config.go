@@ -131,12 +131,8 @@ func (a *app) setting(ctx context.Context, given string) (setting, error) {
 	if err != nil {
 		return setting{}, err
 	}
-	listed, err := opened.ListStores(ctx)
-	if err != nil {
+	if s.stores, err = registered(ctx, opened); err != nil {
 		return setting{}, err
-	}
-	for _, st := range listed {
-		s.stores = append(s.stores, st.Store)
 	}
 	return s, nil
 }

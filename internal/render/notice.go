@@ -13,12 +13,20 @@ type Token string
 
 // The tokens.
 const (
+	TokenAlias           Token = "alias"
 	TokenAliased         Token = "aliased"
+	TokenCreated         Token = "created"
+	TokenExisting        Token = "existing"
+	TokenIncomplete      Token = "incomplete"
 	TokenMissingOwnWrite Token = "missing_own_write"
 	TokenMoved           Token = "moved"
+	TokenPublic          Token = "public"
+	TokenReindexFailed   Token = "reindex_failed"
+	TokenRemoved         Token = "removed"
 	TokenReplaced        Token = "replaced"
 	TokenSettings        Token = "settings"
 	TokenStaleClone      Token = "stale_clone"
+	TokenSyncFailed      Token = "sync_failed"
 )
 
 // Notice is one line on stderr about a result.

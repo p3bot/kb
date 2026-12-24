@@ -25,7 +25,7 @@ type target struct {
 // resolve finds the target of key among the registered stores. A key for no
 // single store is its own target.
 func resolve(key Key, stores []docstore.Store) target {
-	st, ok := addressed(key.Store, stores)
+	st, ok := Addressed(key.Store, stores)
 	if !ok {
 		return target{saved: key, owned: []Key{key}, applied: []Key{key}}
 	}
@@ -33,7 +33,7 @@ func resolve(key Key, stores []docstore.Store) target {
 	if st.Alias != "" {
 		t.applied = append(t.applied, Key{Store: st.Alias, Field: key.Field})
 	}
-	if other, ok := addressed(st.Name, stores); !ok || other.Key == st.Key {
+	if other, ok := Addressed(st.Name, stores); !ok || other.Key == st.Key {
 		t.applied = append(t.applied, Key{Store: st.Name, Field: key.Field})
 	}
 	t.owned = t.applied
@@ -43,9 +43,9 @@ func resolve(key Key, stores []docstore.Store) target {
 	return t
 }
 
-// addressed returns the one store that name means as input: an alias, or the
+// Addressed returns the one store that name means as input: an alias, or the
 // name a store's addresses are written with.
-func addressed(name string, stores []docstore.Store) (docstore.Store, bool) {
+func Addressed(name string, stores []docstore.Store) (docstore.Store, bool) {
 	i := slices.IndexFunc(stores, func(s docstore.Store) bool {
 		return name != "" && (s.Alias == name || s.AddressName == name)
 	})
@@ -66,7 +66,7 @@ func unregistered(key Key, stores []docstore.Store) bool {
 // checkAddressable refuses a name that several stores have and none is
 // addressed by, since a setting under it would apply to all of them.
 func checkAddressable(key Key, stores []docstore.Store) error {
-	if _, ok := addressed(key.Store, stores); ok {
+	if _, ok := Addressed(key.Store, stores); ok {
 		return nil
 	}
 	var aliases []string

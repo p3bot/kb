@@ -91,7 +91,14 @@ func checkAuthor(t *testing.T, layout docstore.Layout, text, document string) {
 		if _, err := openStores(t, layout, cfg.Settings()).CreateWithBody(context.Background(), address, []byte("# Test\n")); err != nil {
 			t.Fatal(err)
 		}
-		out, err := exec.Command("git", "-C", filepath.Join(layout.Data, "stores", st.Key), "log", "-1", "--format=%an|%ae").Output()
+		git, err := gitcli.New(gitcli.Options{Env: gitEnv(layout)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := git.Run(context.Background(), gitcli.Command{
+			Dir:  filepath.Join(layout.Data, "stores", st.Key),
+			Args: []string{"log", "-1", "--format=%an|%ae"},
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -147,11 +154,15 @@ func testLayout(t *testing.T) docstore.Layout {
 	return docstore.Layout{Config: dir("config"), Data: dir("data"), State: dir("state"), Cache: dir("cache"), AgentRoot: dir("agents")}
 }
 
+// gitEnv is the environment of every git run against layout.
+func gitEnv(layout docstore.Layout) gitcli.Env {
+	return gitcli.Env{Environ: []string{"PATH=" + os.Getenv("PATH"), "HOME=" + layout.Data}, LookPath: exec.LookPath}
+}
+
 func openStores(t *testing.T, layout docstore.Layout, settings docstore.Settings) *docstore.Stores {
 	t.Helper()
 	stores, err := docstore.New(docstore.Options{
-		Layout: layout, Settings: settings, Host: "test",
-		Git: gitcli.Env{Environ: []string{"PATH=" + os.Getenv("PATH"), "HOME=" + layout.Data}, LookPath: exec.LookPath},
+		Layout: layout, Settings: settings, Host: "test", Git: gitEnv(layout),
 	})
 	if err != nil {
 		t.Fatal(err)

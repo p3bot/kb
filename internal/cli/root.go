@@ -28,7 +28,7 @@ Environment: KB_DEBUG=1 is --debug.`
 )
 
 func (a *app) newRoot() *cobra.Command {
-	root := group("kb", "Agent knowledge base", a.newConfigCmd())
+	root := group("kb", "Agent knowledge base", a.newStoreCmd(), a.newSyncCmd(), a.newReindexCmd(), a.newConfigCmd())
 	root.Long = rootLong
 	root.SilenceErrors = true
 	root.SilenceUsage = true
@@ -57,6 +57,9 @@ func setVersion(cmd *cobra.Command, v string) {
 // setup runs before every command, once its arguments are known to be valid.
 func (a *app) setup(cmd *cobra.Command, _ []string) error {
 	if err := checkRequiredFlags(cmd); err != nil {
+		return err
+	}
+	if err := checkEmptyFlags(cmd); err != nil {
 		return err
 	}
 	if !cmd.Flags().Changed("debug") {
@@ -165,4 +168,21 @@ func checkRequiredFlags(cmd *cobra.Command) error {
 	}
 	return fault.CodeInputRequired.New(fmt.Sprintf("%s needs %s", cmd.CommandPath(), strings.Join(missing, " and ")),
 		"run "+cmd.CommandPath()+" --help")
+}
+
+// checkEmptyFlags refuses a flag given with an empty value, as an unset shell
+// variable leaves it, which would otherwise read as the flag's default.
+func checkEmptyFlags(cmd *cobra.Command) error {
+	var empty []string
+	cmd.Flags().Visit(func(f *pflag.Flag) {
+		list, isList := f.Value.(pflag.SliceValue)
+		if f.Value.String() == "" || (isList && len(list.GetSlice()) == 0) {
+			empty = append(empty, "--"+f.Name)
+		}
+	})
+	if len(empty) == 0 {
+		return nil
+	}
+	return fault.CodeInvalidArgument.New(fmt.Sprintf("%s was given an empty value for %s", cmd.CommandPath(), strings.Join(empty, " and ")),
+		"give a value, or leave the flag out")
 }
