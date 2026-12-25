@@ -1,0 +1,339 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/p3bot/x/clikit/fault"
+	"github.com/p3bot/x/doc/docaddress"
+	"github.com/p3bot/x/doc/docstore"
+
+	"github.com/p3bot/kb/internal/render"
+)
+
+// exactHelp says what the <document> of a command that changes one may be.
+const exactHelp = `<document> is an address, store:path; a full id; or an alias. A fragment of a
+path is refused, so that no other document is changed by mistake.`
+
+// writeHelp says where a change to metadata goes.
+const writeHelp = `The change is one commit. When the document is checked out on this machine, the
+change is staged in that checkout instead, and its checkin commits it.`
+
+// stdinHelp says how a value is read from stdin.
+const stdinHelp = `A value of - is read from stdin, once in a command. All of stdin is one value,
+less one line ending at its end.`
+
+func (a *app) newMetaSetCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "set <document> <field> <value>",
+		Short: "Set a field that holds one value",
+		Long: `Set a text or enum field of a document, and print the document's address. An
+empty value is refused: kb meta unset clears a field.
+
+` + writeHelp + `
+
+` + stdinHelp + `
+
+` + exactHelp,
+		Args: arguments([]string{"<document>", "<field>", "<value>"}),
+		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
+			values, err := a.values(ctx, args[2:], false, "; to clear the field, run kb meta unset "+args[0]+" "+args[1])
+			if err != nil {
+				return reply{}, err
+			}
+			return a.change(ctx, args[0], args[1], func(s stores, in docstore.Input) (docstore.Written, error) {
+				return s.MetaSet(ctx, in, args[1], values[0])
+			})
+		}),
+	}
+}
+
+func (a *app) newMetaUnsetCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "unset <document> <field>",
+		Short: "Clear a field that holds one value",
+		Long: `Remove the value of a text or enum field of a document, and print the document's
+address.
+
+` + writeHelp + `
+
+` + exactHelp,
+		Args: arguments([]string{"<document>", "<field>"}),
+		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
+			return a.change(ctx, args[0], args[1], func(s stores, in docstore.Input) (docstore.Written, error) {
+				return s.MetaUnset(ctx, in, args[1])
+			})
+		}),
+	}
+}
+
+func (a *app) newMetaAddCmd() *cobra.Command {
+	return a.newItemsCmd("add", false, "Add items to a list", `Add items to a list or relation field of a document, in one change, and print the
+document's address. An item that the field holds is left as it is. An item of a
+relation is the address, full id, or alias of a document, and is saved as its id.
+An empty item is refused.`, stores.MetaAdd)
+}
+
+func (a *app) newMetaRemoveCmd() *cobra.Command {
+	return a.newItemsCmd("remove", true, "Remove items from a list", `Remove items from a list or relation field of a document, in one change, and
+print the document's address. An item that the field does not hold is ignored. An
+item of a relation is the address, full id, or alias of a document; one that is
+gone is removed by the id that the field holds.`, stores.MetaRemove)
+}
+
+// newItemsCmd returns a command that changes the items of a field with write.
+// takesEmpty is as in values.
+func (a *app) newItemsCmd(verb string, takesEmpty bool, short, long string, write func(stores, context.Context, docstore.Input, string, ...string) (docstore.Written, error)) *cobra.Command {
+	return &cobra.Command{
+		Use:   verb + " <document> <field> <value>...",
+		Short: short,
+		Long: long + `
+
+Each item is an argument of its own: a comma or a line break never separates two.
+
+` + writeHelp + `
+
+` + stdinHelp + `
+
+` + exactHelp,
+		Args: arguments([]string{"<document>", "<field>", "<value>..."}),
+		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
+			values, err := a.values(ctx, args[2:], takesEmpty, "")
+			if err != nil {
+				return reply{}, err
+			}
+			return a.change(ctx, args[0], args[1], func(s stores, in docstore.Input) (docstore.Written, error) {
+				return write(s, ctx, in, args[1], values...)
+			})
+		}),
+	}
+}
+
+func (a *app) newOrderCmd() *cobra.Command {
+	var before, after string
+	var first, last bool
+	cmd := &cobra.Command{
+		Use:   "order <document>",
+		Short: "Change where a document is listed",
+		Long: `Change where a document is listed in its directory, and print its address. Give
+one of --before, --after, --first, and --last. The document given to --before or
+--after must be in the same directory.
+
+` + writeHelp + `
+
+` + exactHelp,
+		Args: arguments([]string{"<document>"}),
+		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
+			var places []docstore.Place
+			if before != "" {
+				places = append(places, docstore.Place{Rank: docstore.RankBefore, Target: docstore.Input{Text: before}})
+			}
+			if after != "" {
+				places = append(places, docstore.Place{Rank: docstore.RankAfter, Target: docstore.Input{Text: after}})
+			}
+			if first {
+				places = append(places, docstore.Place{Rank: docstore.RankFirst})
+			}
+			if last {
+				places = append(places, docstore.Place{Rank: docstore.RankLast})
+			}
+			const fix = "give one of --before <document>, --after <document>, --first, and --last"
+			switch len(places) {
+			case 0:
+				return reply{}, fault.CodeInputRequired.New("kb order needs the place to list the document at", fix)
+			case 1:
+			default:
+				return reply{}, fault.CodeInvalidArgument.New("kb order was given more than one place", fix)
+			}
+			place := places[0]
+			if place.Target.Text != "" {
+				place.Target = a.input(ctx, place.Target.Text)
+			}
+			return a.change(ctx, args[0], "order", func(s stores, in docstore.Input) (docstore.Written, error) {
+				return s.Order(ctx, in, place)
+			})
+		}),
+	}
+	cmd.Flags().StringVar(&before, "before", "", "List it just before this document")
+	cmd.Flags().StringVar(&after, "after", "", "List it just after this document")
+	cmd.Flags().BoolVar(&first, "first", false, "List it first")
+	cmd.Flags().BoolVar(&last, "last", false, "List it last")
+	return cmd
+}
+
+func (a *app) newMoveCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "move <document> <store>:<dir>/<name>",
+		Short: "Rename a document, or move it to another directory",
+		Long: `Give a document a new address in the same store, in one commit, and print that
+address. Its id, attachments, and metadata go with it. In another directory it is
+listed last, and kb order places it.
+
+A document that is checked out on this machine cannot be moved.
+
+` + exactHelp,
+		Args: arguments([]string{"<document>", "<store>:<dir>/<name>"}),
+		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
+			r, err := a.openReading(false)
+			if err != nil {
+				return reply{}, err
+			}
+			moved, err := r.opened.Move(ctx, a.input(ctx, args[0]), args[1], nil)
+			found, _ := resultOf(moved, err)
+			rep, err := r.wrote(found.Written, "", err)
+			return r.finish(ctx, rep, err, nil)
+		}),
+	}
+}
+
+func (a *app) newDeleteCmd() *cobra.Command {
+	var force bool
+	cmd := &cobra.Command{
+		Use:   "delete <document> --force",
+		Short: "Delete a document",
+		Long: `Delete a document with its attachments and metadata, in one commit, and print the
+address it had. kb cannot undo this: only the history of the store's repository
+then holds the document. Documents whose metadata still names it are listed in a
+referenced_by: notice.
+
+A document that is checked out on this machine cannot be deleted.
+
+` + exactHelp,
+		Args: arguments([]string{"<document>"}),
+		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
+			if !force {
+				return reply{}, fault.CodeInputRequired.New("kb delete needs --force, since kb cannot undo a delete",
+					"if the document is to go, run "+vocabulary().Delete.Expand(args[0]))
+			}
+			return a.delete(ctx, args[0])
+		}),
+	}
+	cmd.Flags().BoolVar(&force, "force", false, "Confirm the delete")
+	return cmd
+}
+
+func (a *app) delete(ctx context.Context, document string) (reply, error) {
+	r, err := a.openReading(false)
+	if err != nil {
+		return reply{}, err
+	}
+	deleted, err := r.opened.Delete(ctx, a.input(ctx, document))
+	found, _ := resultOf(deleted, err)
+	rep, err := r.wrote(found.Written, "", err)
+	if len(found.ReferencedBy) > 0 {
+		names := make([]string, len(found.ReferencedBy))
+		for i, d := range found.ReferencedBy {
+			names[i] = documentName(d.Address, d.ID)
+		}
+		slices.Sort(names)
+		rep.notices = append(rep.notices, render.Noticef(render.TokenReferencedBy, "metadata still names the deleted document, by its id %s, in %s",
+			found.ID, strings.Join(names, ", ")))
+		if listErr := r.nameAll(ctx, names); listErr != nil {
+			err = errors.Join(err, listErr)
+		}
+	}
+	if found.BackLinksErr != nil {
+		rep.notices = append(rep.notices, render.Noticef(render.TokenIncomplete, "documents of some stores that still name the deleted one may be missing: %v", found.BackLinksErr))
+	}
+	return r.finish(ctx, rep, err, nil)
+}
+
+// change is the reply of a command that changes one field of a document with
+// write.
+func (a *app) change(ctx context.Context, document, field string, write func(stores, docstore.Input) (docstore.Written, error)) (reply, error) {
+	r, err := a.openReading(false)
+	if err != nil {
+		return reply{}, err
+	}
+	done, err := write(r.opened, a.input(ctx, document))
+	found, _ := resultOf(done, err)
+	rep, err := r.wrote(found, field, err)
+	return r.finish(ctx, rep, err, nil)
+}
+
+// wrote returns what a one-shot write that ended with done and err prints, and
+// the error to print after it. field is the one that a staged change is to.
+func (r *reading) wrote(done docstore.Written, field string, err error) (reply, error) {
+	r.add(done.Notices)
+	name := documentName(done.Address, done.ID)
+	var rep reply
+	switch {
+	case done.Outcome == docstore.WriteCommitted:
+		rep.notices = append(rep.notices, render.Noticef(render.TokenCommitted, "%s", render.Commit(done.Commit)))
+		rep.interrupted = "the change is committed, so do not run the command again"
+	case done.Outcome == docstore.WriteStaged:
+		text := field
+		if done.Live != nil {
+			text += ", in the checkout at " + done.Live.Path
+		}
+		rep.notices = append(rep.notices, render.Noticef(render.TokenStaged, "%s", text))
+		rep.interrupted = "the change is staged, so do not run the command again"
+	case done.Outcome == docstore.WriteUnchanged && err == nil:
+		rep.notices = append(rep.notices, render.Noticef(render.TokenUnchanged, "there was nothing to change, so nothing was committed or staged"))
+	default:
+		return reply{}, withoutResult(err)
+	}
+	rep.out = render.Value(name)
+	if done.New {
+		rep.notices = append(rep.notices, neverCheckedIn(done.ID))
+	}
+	if done.Address != (docaddress.Address{}) {
+		r.named = append(r.named, done.Store)
+	}
+	return rep, err
+}
+
+// withoutResult drops from err the result of an operation that changed nothing,
+// which docstore gives only to say what the error is about.
+func withoutResult(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fault.WithResult(err, nil)
+}
+
+// values returns the values given to a metadata command, with the one given as
+// "-" read from stdin. An empty value is refused, since a failed command before a
+// pipe or in a substitution leaves one, and emptyFix is added to the fix.
+// takesEmpty accepts one given as an argument, for a command that removes an
+// empty item that a list holds.
+func (a *app) values(ctx context.Context, given []string, takesEmpty bool, emptyFix string) ([]string, error) {
+	errEmpty := func(message string) error {
+		return fault.CodeInvalidArgument.New(message, "check the command that gives the value"+emptyFix)
+	}
+	if !takesEmpty && slices.Contains(given, "") {
+		return nil, errEmpty("a value is empty")
+	}
+	at := slices.Index(given, "-")
+	if at < 0 {
+		return given, nil
+	}
+	if slices.Contains(given[at+1:], "-") {
+		return nil, fault.CodeInvalidArgument.New("- is given more than once, and stdin holds one value", "give - once, and each other value as an argument")
+	}
+	text, err := readAll(ctx, a.sys.stdin)
+	if err != nil {
+		return nil, err
+	}
+	value := withoutLineEnding(string(text))
+	if value == "" {
+		return nil, errEmpty("the value read from stdin is empty")
+	}
+	out := slices.Clone(given)
+	out[at] = value
+	return out, nil
+}
+
+// withoutLineEnding drops one line ending from the end of text.
+func withoutLineEnding(text string) string {
+	for _, ending := range []string{"\r\n", "\n", "\r"} {
+		if rest, ok := strings.CutSuffix(text, ending); ok {
+			return rest
+		}
+	}
+	return text
+}

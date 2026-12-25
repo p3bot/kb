@@ -319,8 +319,15 @@ type stub struct {
 	checkedIn  docstore.CheckedIn
 	discarded  docstore.Discarded
 	diff       docstore.Diff
+	moved      docstore.Moved
+	deleted    docstore.Deleted
+	written    docstore.Written
+	locks      map[string]docstore.LockList
+	lockErrs   map[string]error
+	lock       docstore.LockState
+	released   docstore.ReleasedLock
 	err        error
-	// asked, when set, receives what InitHosted or Register was called with.
+	// asked, when set, receives what an operation was called with.
 	asked func(any)
 }
 
@@ -386,6 +393,45 @@ func (s stub) Discard(context.Context, string) (docstore.Discarded, error) {
 	return s.discarded, s.err
 }
 func (s stub) Diff(context.Context, string) (docstore.Diff, error) { return s.diff, s.err }
+func (s stub) Move(_ context.Context, in docstore.Input, _ string, _ *docstore.Place) (docstore.Moved, error) {
+	s.ask(in)
+	return s.moved, s.err
+}
+func (s stub) Delete(_ context.Context, in docstore.Input) (docstore.Deleted, error) {
+	s.ask(in)
+	return s.deleted, s.err
+}
+func (s stub) MetaSet(_ context.Context, in docstore.Input, _, _ string) (docstore.Written, error) {
+	s.ask(in)
+	return s.written, s.err
+}
+func (s stub) MetaUnset(_ context.Context, in docstore.Input, _ string) (docstore.Written, error) {
+	s.ask(in)
+	return s.written, s.err
+}
+func (s stub) MetaAdd(_ context.Context, in docstore.Input, _ string, _ ...string) (docstore.Written, error) {
+	s.ask(in)
+	return s.written, s.err
+}
+func (s stub) MetaRemove(_ context.Context, in docstore.Input, _ string, _ ...string) (docstore.Written, error) {
+	s.ask(in)
+	return s.written, s.err
+}
+func (s stub) Order(_ context.Context, in docstore.Input, p docstore.Place) (docstore.Written, error) {
+	s.ask([]docstore.Input{in, p.Target})
+	return s.written, s.err
+}
+func (s stub) ListLocks(_ context.Context, store string) (docstore.LockList, error) {
+	return s.locks[store], s.lockErrs[store]
+}
+func (s stub) GetLock(_ context.Context, in docstore.Input) (docstore.LockState, error) {
+	s.ask(in)
+	return s.lock, s.err
+}
+func (s stub) ForceRelease(_ context.Context, in docstore.Input) (docstore.ReleasedLock, error) {
+	s.ask(in)
+	return s.released, s.err
+}
 
 func withStub(t *testing.T, s stub) *machine {
 	t.Helper()

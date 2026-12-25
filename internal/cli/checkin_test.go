@@ -51,7 +51,7 @@ func TestCheckinRebasesClean(t *testing.T) {
 	t.Parallel()
 	l := newLibrary(t, "acme")
 	id := l.add("acme:doc", lines)
-	l.setPolicy("acme", "optimistic")
+	l.setPolicy("optimistic")
 	path := l.path("checkout", "acme:doc")
 	write(t, path, strings.Replace(lines, "one", "mine", 1))
 	commitFile(l.machine, l.dirs["acme"], id+"-doc.md", strings.Replace(lines, "seven", "theirs", 1))
@@ -300,7 +300,7 @@ func TestReadOnlyCheckin(t *testing.T) {
 	l.add("acme:idle", lines)
 	path, idle := l.path("checkout", "acme:edited"), l.path("checkout", "acme:idle")
 	write(t, path, "mine")
-	l.setPolicy("acme", "readonly")
+	l.setPolicy("readonly")
 	has(t, l.refused(path, "READONLY", 4), "kb discard <path>")
 	l.fails("READONLY", 4, "create", "acme:x")
 	if got := l.run("checkin", idle); got.stdout != "acme:idle\n" || got.exit != 0 {
@@ -346,7 +346,7 @@ func TestCheckinRefusals(t *testing.T) {
 				source := l.run("store", "config", "get", "acme").stdout
 				commitFile(l.machine, l.dirs["acme"], docformat.ConfigFile, strings.Replace(source, `"accepted"`, `"approved"`, 1))
 			},
-			"SCHEMA_INVALID", 5, "correct the staged metadata",
+			"SCHEMA_INVALID", 5, "kb meta set acme:doc <field> <value>",
 		},
 		"over the size cap": {
 			func(t *testing.T, l *library, path, id string) {

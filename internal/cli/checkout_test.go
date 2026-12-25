@@ -346,11 +346,11 @@ func TestListedStateOrder(t *testing.T) {
 	}
 }
 
-// setPolicy commits a config.cue that gives the store another policy.
-func (l *library) setPolicy(store, policy string) {
+// setPolicy commits a config.cue that gives the store acme another policy.
+func (l *library) setPolicy(policy string) {
 	l.t.Helper()
-	source := l.run("store", "config", "get", store).stdout
-	commitFile(l.machine, l.dirs[store], docformat.ConfigFile, source+"\npolicy: default: \""+policy+"\"\n")
+	source := l.run("store", "config", "get", "acme").stdout
+	commitFile(l.machine, l.dirs["acme"], docformat.ConfigFile, source+"\npolicy: default: \""+policy+"\"\n")
 }
 
 func TestStoreConfigCheckout(t *testing.T) {

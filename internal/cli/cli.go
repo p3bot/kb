@@ -69,6 +69,16 @@ type stores interface {
 	Discard(ctx context.Context, path string) (docstore.Discarded, error)
 	Diff(ctx context.Context, path string) (docstore.Diff, error)
 	Attach(ctx context.Context, path, source, name string) (docstore.Attached, error)
+	Move(ctx context.Context, in docstore.Input, to string, place *docstore.Place) (docstore.Moved, error)
+	Delete(ctx context.Context, in docstore.Input) (docstore.Deleted, error)
+	MetaSet(ctx context.Context, in docstore.Input, field, value string) (docstore.Written, error)
+	MetaUnset(ctx context.Context, in docstore.Input, field string) (docstore.Written, error)
+	MetaAdd(ctx context.Context, in docstore.Input, field string, values ...string) (docstore.Written, error)
+	MetaRemove(ctx context.Context, in docstore.Input, field string, values ...string) (docstore.Written, error)
+	Order(ctx context.Context, in docstore.Input, p docstore.Place) (docstore.Written, error)
+	ListLocks(ctx context.Context, store string) (docstore.LockList, error)
+	GetLock(ctx context.Context, in docstore.Input) (docstore.LockState, error)
+	ForceRelease(ctx context.Context, in docstore.Input) (docstore.ReleasedLock, error)
 }
 
 func openDocstore(opts docstore.Options) (stores, error) { return docstore.New(opts) }

@@ -18,7 +18,8 @@ import (
 )
 
 func (a *app) newMetaCmd() *cobra.Command {
-	return group("meta", "Read a document's metadata", a.newMetaGetCmd())
+	return group("meta", "Read and change a document's metadata",
+		a.newMetaGetCmd(), a.newMetaSetCmd(), a.newMetaUnsetCmd(), a.newMetaAddCmd(), a.newMetaRemoveCmd())
 }
 
 func (a *app) newMetaGetCmd() *cobra.Command {

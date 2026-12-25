@@ -152,7 +152,7 @@ func readAll(ctx context.Context, stdin io.Reader) ([]byte, error) {
 		return nil, ctx.Err()
 	case got := <-done:
 		if got.err != nil {
-			return nil, fmt.Errorf("read the document's text from stdin: %w", got.err)
+			return nil, fmt.Errorf("read stdin: %w", got.err)
 		}
 		return got.body, nil
 	}

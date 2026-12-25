@@ -6,7 +6,7 @@ Guidance for AI agents working in this repository. `kb` is the p3bot agent knowl
 
 | Command | Behaviour |
 | --- | --- |
-| `kb`, `kb meta`, `kb store`, `kb store config`, `kb config`, `kb help [<command>...]` | Help on stdout |
+| `kb`, `kb meta`, `kb lock`, `kb store`, `kb store config`, `kb config`, `kb help [<command>...]` | Help on stdout |
 | `kb --version` | `kb version <version>`, from build info through `clikit/version` |
 | `kb get <document> [<attachment>]` | The document's committed bytes, or the path of a copy of the attachment |
 | `kb list [<store>:[<dir>]] [--recursive]` | Subdirectories, then documents by order key, as TSV. 25 rows by default |
@@ -20,6 +20,14 @@ Guidance for AI agents working in this repository. `kb` is the p3bot agent knowl
 | `kb discard <path>` | Drops a checkout and prints the address |
 | `kb diff <path>` | Unified diff of a checkout against its base |
 | `kb attach <path> <file> [--name N]` | Copies a file into a checkout and prints the markdown that links to it |
+| `kb meta set <document> <field> <value>`, `kb meta unset <document> <field>` | Changes a text or enum field and prints the address |
+| `kb meta add\|remove <document> <field> <value>...` | Changes the items of a list or relation field in one commit and prints the address |
+| `kb order <document> --before D\|--after D\|--first\|--last` | Changes where a document is listed in its directory and prints the address |
+| `kb move <document> <store>:<dir>/<name>` | Renames a document or moves it within its store, and prints the new address |
+| `kb delete <document> --force` | Deletes a document, prints the address it had, and names the documents that still link to it |
+| `kb lock list [<store>] [--fields F]` | The locks of one store or of every store, oldest first, as TSV |
+| `kb lock get <document>` | A document's lock as label-value pairs, with empty values when it is not locked |
+| `kb lock release <document> --force` | Ends a lock at the user's request and prints the address |
 | `kb store init <repo> [--name N] [--alias A]`, `kb store init --local <name>` | Creates a store and prints its name |
 | `kb store register <repo> [--alias A]` | Adds an existing hosted store to this machine and prints its name |
 | `kb store list [--fields F]`, `kb store get <store>` | The registered stores as TSV; one store as label-value pairs |
@@ -71,9 +79,12 @@ Tests never touch the real machine or the network. `internal/cli` tests drive `a
 - Print what docstore found of its hosts with `render.StoreNotices`, on success and on failure
 - A document read gathers the notices of its docstore calls in a `reading` and ends with `reading.finish`, on success and on failure. It prints each store's notices once, adds `render.Aliased` for the stores in `reading.named`, and applies `--refresh`. A store counts only when it can affect what is printed: `reading.dependOnly` drops the failures of the others. Only the first call of a command syncs a store: read it again through `reading.settled`, as `reading.schema` does
 - `create`, `checkout`, `checkin`, `discard`, `diff`, and `attach` use the same `reading`, always without `--refresh`. Name what a checkout edits with `reading.checkoutName`, which adds its store to `reading.named` and labels a config checkout `<store>:.config`
+- `move`, `delete`, `order`, and the `meta` writes also use a `reading` without `--refresh`, and take their reply from `reading.wrote`, which reads `Written.Outcome`. A write that landed prints its address and `committed:` before its error; one that did not prints only the error, with docstore's result dropped by `withoutResult`
+- `values` reads a metadata value of `-` from stdin, and refuses an empty value, except as an argument to `meta remove`, which can then remove an empty item that a list holds. Every document argument, order targets included, goes to docstore through `app.input`
+- `kb lock` prints what the host says and takes no `--refresh`. Nothing it prints tells an agent to force-release: the text always leaves that to the user
 - `checkedIn` is the one reply of every checkin, `create --file` included. It prints the path while the checkout is still there, which `checkoutKept` reads from docstore's `kept` detail or a usage error, and otherwise the address. `committed:` depends only on `CheckedIn.Commit`
 - docstore reports a finished rebase once. Whatever command gets a `Rebase` prints `reading.rebased`, on failure too. Only `checkin` leaves the row conflicts to its error block
-- An `INTERRUPTED` fix says to run the command again. A command whose rerun could be wrong sets `reply.interrupted` from what it did: `checkedIn` for a kept or ended checkout, and `create` when docstore returned no result
+- An `INTERRUPTED` fix says to run the command again. A command whose rerun could be wrong sets `reply.interrupted` from what it did: `checkedIn` for a kept or ended checkout, `create` when docstore returned no result, `wrote` for a change that was committed or staged, and `lock release` for every failed release, since a rerun could end the lock of a new holder. `lock release` gives a transient error the same fix
 - A checkout is named only by its path. `checkoutPath` refuses an address or an id, and resolves a relative path against the cwd, as `absolute` does for every file argument
 - Name a document in output with `documentName`: its address, or its id when it has none, as a document never committed has. `meta get` prints the id as that document's `address` too
 - A notice is `<token>: <message>`. Tokens are constants in `internal/render`; declare one in the change that first prints it
@@ -82,7 +93,7 @@ Tests never touch the real machine or the network. `internal/cli` tests drive `a
 
 - Return x's coded errors unchanged. Never declare a code that docstore, gitlock, gitcli, or githost owns; build an error of kb's own from the canonical codes of `clikit/fault`, with a message and a fix that names the next action
 - An uncoded error is `INVALID_ARGUMENT` when it comes before the command's own code runs, since only the parser can have raised it, and `UNKNOWN` after
-- Give a command its positionals with `arguments`, and a required flag with Cobra's `MarkFlagRequired`. A missing one is `INPUT_REQUIRED`. `setup` refuses any flag given an empty value, so a command never sees one
+- Give a command its positionals with `arguments`, where a last one ending in `...` takes any number, and a required flag with Cobra's `MarkFlagRequired`. A command that needs `--force` checks its value itself, before it opens the stores, since `--force=false` counts as set. A missing one is `INPUT_REQUIRED`. `setup` refuses any flag given an empty value, so a command never sees one
 - `vocabulary` in `internal/cli/docstore.go` holds the commands docstore names in its fixes. Set a template in the change that adds its command, and not before. kb's own text names a command through it too
 - A command that tries several stores prints one `<verb>_failed:` line for each that failed, with its code, reason, and fix, and returns `fault.Rollup`'s error. kb adds no roll-up rule
 - Under `--refresh` a store served stale is a failure, whose error replaces the result, `NOT_FOUND`, `AMBIGUOUS`, and a refused field name, since only a fresh read settles those. Any other error stands. Wrap `errNoField` in a refusal that a stale schema could cause

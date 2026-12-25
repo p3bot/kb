@@ -19,6 +19,11 @@ func vocabulary() docstore.Vocabulary {
 	command := func(words ...string) gitlock.Template {
 		return gitlock.Template{Words: append([]string{"kb"}, words...)}
 	}
+	forced := func(words ...string) gitlock.Template {
+		t := command(words...)
+		t.Flags = []string{"--force"}
+		return t
+	}
 	return docstore.Vocabulary{
 		Get:             command("get"),
 		Search:          command("search"),
@@ -28,7 +33,13 @@ func vocabulary() docstore.Vocabulary {
 		Checkin:         command("checkin"),
 		Discard:         command("discard"),
 		Diff:            command("diff"),
+		LockRelease:     forced("lock", "release"),
 		MetaGet:         command("meta", "get"),
+		MetaSet:         command("meta", "set"),
+		MetaRemove:      command("meta", "remove"),
+		Order:           command("order"),
+		Move:            command("move"),
+		Delete:          forced("delete"),
 		ConfigCheckout:  command("store", "config", "checkout"),
 		StoreInit:       command("store", "init", "--local"),
 		StoreInitHosted: command("store", "init"),

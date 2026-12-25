@@ -32,7 +32,8 @@ func (a *app) newRoot() *cobra.Command {
 	root := group("kb", "Agent knowledge base",
 		a.newGetCmd(), a.newListCmd(), a.newSearchCmd(), a.newMetaCmd(),
 		a.newCreateCmd(), a.newCheckoutCmd(), a.newCheckinCmd(), a.newDiscardCmd(), a.newDiffCmd(), a.newAttachCmd(),
-		a.newStoreCmd(), a.newSyncCmd(), a.newReindexCmd(), a.newConfigCmd())
+		a.newMoveCmd(), a.newDeleteCmd(), a.newOrderCmd(),
+		a.newStoreCmd(), a.newLockCmd(), a.newSyncCmd(), a.newReindexCmd(), a.newConfigCmd())
 	root.Long = rootLong
 	root.SilenceErrors = true
 	root.SilenceUsage = true
@@ -140,7 +141,7 @@ func (a *app) newHelpCmd() *cobra.Command {
 }
 
 // arguments checks a command's positionals: every one of required, then at most
-// the optional ones.
+// the optional ones, or any number when the last required one ends in "...".
 func arguments(required []string, optional ...string) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
 		help := "run " + cmd.CommandPath() + " --help"
@@ -149,7 +150,8 @@ func arguments(required []string, optional ...string) cobra.PositionalArgs {
 			return fault.CodeInputRequired.New(fmt.Sprintf("%s needs %s", cmd.CommandPath(), strings.Join(missing, " and ")),
 				"run "+cmd.CommandPath()+" "+strings.Join(required, " "))
 		}
-		if most := len(required) + len(optional); len(args) > most {
+		variadic := len(required) > 0 && strings.HasSuffix(required[len(required)-1], "...")
+		if most := len(required) + len(optional); len(args) > most && !variadic {
 			return fault.CodeInvalidArgument.New(
 				fmt.Sprintf("%s takes at most %d arguments, and %d were given", cmd.CommandPath(), most, len(args)),
 				"quote a value that has spaces in it, or "+help)

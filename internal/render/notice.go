@@ -21,12 +21,15 @@ const (
 	TokenExisting        Token = "existing"
 	TokenIncomplete      Token = "incomplete"
 	TokenLiveCheckout    Token = "live_checkout"
+	TokenLockListFailed  Token = "lock_list_failed"
 	TokenMissingOwnWrite Token = "missing_own_write"
 	TokenMoved           Token = "moved"
 	TokenNew             Token = "new"
 	TokenPublic          Token = "public"
 	TokenRebased         Token = "rebased"
+	TokenReferencedBy    Token = "referenced_by"
 	TokenReindexFailed   Token = "reindex_failed"
+	TokenReleased        Token = "released"
 	TokenRemoved         Token = "removed"
 	TokenReplaced        Token = "replaced"
 	TokenResolved        Token = "resolved"
@@ -35,6 +38,7 @@ const (
 	TokenStaleClone      Token = "stale_clone"
 	TokenSyncFailed      Token = "sync_failed"
 	TokenUnchanged       Token = "unchanged"
+	TokenUnlocked        Token = "unlocked"
 )
 
 // Notice is one line on stderr about a result.
