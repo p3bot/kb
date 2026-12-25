@@ -63,6 +63,9 @@ order, as tab-separated values with no header. With no argument, list the top
 of every store.
 
 ` + listingHelp,
+		Example: `  kb list
+  kb list acme:designs --fields address,title,status
+  kb list acme: --recursive --limit 100`,
 		Args: arguments(nil, "<store>:<dir>"),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
 			req := docstore.ListRequest{Recursive: recursive}
@@ -91,6 +94,8 @@ tab-separated values with no header. The words are plain text, with no query
 operators.
 
 ` + listingHelp,
+		Example: `  kb search login token expiry
+  kb search retry policy --store acme --fields address,summary`,
 		Args: func(_ *cobra.Command, args []string) error {
 			if strings.TrimSpace(strings.Join(args, " ")) == "" {
 				return fault.CodeInputRequired.New("kb search needs <terms>", "run kb search <terms>, with the words to find")

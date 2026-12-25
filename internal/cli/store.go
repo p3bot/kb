@@ -29,17 +29,22 @@ directory of one git repository, on GitHub or on this machine only.
 github.com/<owner>/<repo>, or its HTTPS URL.`
 
 func (a *app) newStoreCmd() *cobra.Command {
-	storeConfig := group("config", "Read and edit a store's own config",
+	storeConfig := group("config", "Read and edit a store's own config", `  kb store config get acme
+  kb store config checkout acme`,
 		&cobra.Command{
 			Use:   "get <store>",
 			Short: "Print a store's config.cue",
 			Long:  `Print a store's config.cue as committed at the head, valid or not.`,
-			Args:  arguments([]string{"<store>"}),
-			RunE:  a.run(a.storeConfigGet),
+			Example: `  kb store config get acme
+  kb store config get docs`,
+			Args: arguments([]string{"<store>"}),
+			RunE: a.run(a.storeConfigGet),
 		},
 		a.newStoreConfigCheckoutCmd(),
 	)
-	cmd := group("store", "Create, register, and inspect stores",
+	cmd := group("store", "Create, register, and inspect stores", `  kb store register github.com/acme/kb
+  kb store list
+  kb store get acme`,
 		a.newStoreInitCmd(),
 		a.newStoreRegisterCmd(),
 		a.newStoreListCmd(),
@@ -49,6 +54,8 @@ func (a *app) newStoreCmd() *cobra.Command {
 			Long: `Print a store's names, repository, lock policies, and settings on this machine,
 as label-value pairs. An incomplete: notice says that the store's config.cue
 cannot be used, and that the policies are then empty because they are not known.`,
+			Example: `  kb store get acme
+  kb store get docs`,
 			Args: arguments([]string{"<store>"}),
 			RunE: a.run(a.storeGet),
 		},
@@ -73,6 +80,9 @@ and may be empty, by pushing one commit to its default branch. With --local, it
 is created in a new repository that is on this machine only.
 
 The store starts with the fields status, summary, tags, and related.`,
+		Example: `  kb store init --local scratch
+  kb store init github.com/acme/kb
+  kb store init github.com/acme/kb --name docs`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if local {
 				return arguments([]string{"--local <name>"})(cmd, args)
@@ -103,6 +113,8 @@ func (a *app) newStoreRegisterCmd() *cobra.Command {
 		Short: "Add a store that exists on GitHub to this machine",
 		Long: `Clone the repository of an existing store, add the store to this machine, and
 print its name. Nothing is written to the repository.`,
+		Example: `  kb store register github.com/acme/kb
+  kb store register https://github.com/other/kb --alias other`,
 		Args: arguments([]string{"<repo>"}),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
 			return a.storeRegister(ctx, args[0], alias)
@@ -119,6 +131,8 @@ func (a *app) newStoreListCmd() *cobra.Command {
 		Short: "List the registered stores",
 		Long: `List the registered stores as tab-separated values with no header:
 ` + strings.Join(storeFields, ", ") + `.`,
+		Example: `  kb store list
+  kb store list --fields name,repo`,
 		Args: arguments(nil),
 		RunE: a.run(func(ctx context.Context, _ []string) (reply, error) {
 			return a.storeList(ctx, fields)
@@ -136,6 +150,8 @@ func (a *app) newStoreAliasCmd() *cobra.Command {
 		Long: `Set, replace, or clear a store's alias on this machine, and print the name that
 now addresses the store. Settings saved for the store are not changed; a
 settings: notice lists those that the change affects.`,
+		Example: `  kb store alias acme work
+  kb store alias work --clear`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if clearAlias {
 				return arguments([]string{"<store>"})(cmd, args)
@@ -165,6 +181,8 @@ unchanged there, and kb store register adds it again. A local store's repository
 is the only copy, so forgetting one deletes its documents and needs --force.
 
 Settings saved for the store are kept.`,
+		Example: `  kb store forget acme
+  kb store forget scratch --force`,
 		Args: arguments([]string{"<store>"}),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
 			return a.storeForget(ctx, args[0], force)

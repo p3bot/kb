@@ -45,6 +45,9 @@ values with no header: ` + strings.Join(checkoutFields, ", ") + `. The state is 
   live        none of these
 Whatever its state, another session may hold a checkout: discard only one that this
 session made, or that the user says to discard.`,
+		Example: `  kb checkout acme:designs/login
+  kb checkout
+  kb checkout --fields address,state,path`,
 		Args: arguments(nil, "<document>"),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
 			switch {
@@ -70,6 +73,8 @@ func (a *app) newStoreConfigCheckoutCmd() *cobra.Command {
 		Long: `Copy a store's config.cue, valid or not, and print the path of the copy. Edit it,
 then save it with kb checkin <path> or drop it with kb discard <path>. The store's
 name cannot change.`,
+		Example: `  kb store config checkout acme
+  kb store config checkout docs`,
 		Args: arguments([]string{"<store>"}),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
 			r, err := a.openReading(false)

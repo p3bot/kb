@@ -41,6 +41,9 @@ attachment to a file on this machine and print the file's absolute path. The
 next read replaces the copy, and changes to it are never saved.
 
 ` + documentHelp,
+		Example: `  kb get acme:designs/login
+  kb get login --refresh
+  kb get acme:designs/login sequence.svg`,
 		Args: arguments([]string{"<document>"}, "<attachment>"),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) { return a.get(ctx, args, refresh) }),
 	}

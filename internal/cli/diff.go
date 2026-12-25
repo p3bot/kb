@@ -20,6 +20,8 @@ from, or last brought up to. Staged metadata is not in it: a staged: notice name
 the fields.
 
 ` + checkoutHelp,
+		Example: `  kb diff ~/.agents/p3bot/kb/checkouts/acme-x4p2k9m7qa/k7m2p9x4qa/b3d5/k7m2p9x4qa-login.md
+  kb diff .`,
 		Args: arguments([]string{"<path>"}),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
 			return a.diff(ctx, args[0])
@@ -71,6 +73,8 @@ that links to it, to put in the document. The next checkin saves both.
 To replace or remove an attachment, overwrite or delete its file in the checkout.
 
 ` + checkoutHelp,
+		Example: `  kb attach . ~/diagrams/sequence.svg
+  kb attach . /tmp/shot-1.png --name login-form.png`,
 		Args: arguments([]string{"<path>", "<file>"}),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
 			return a.attach(ctx, args[0], args[1], name)

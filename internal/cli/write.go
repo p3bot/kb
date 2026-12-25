@@ -39,6 +39,8 @@ empty value is refused: kb meta unset clears a field.
 ` + stdinHelp + `
 
 ` + exactHelp,
+		Example: `  kb meta set acme:designs/login status accepted
+  kb meta set acme:designs/login summary - < summary.txt`,
 		Args: arguments([]string{"<document>", "<field>", "<value>"}),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
 			values, err := a.values(ctx, args[2:], false, "; to clear the field, run kb meta unset "+args[0]+" "+args[1])
@@ -62,6 +64,8 @@ address.
 ` + writeHelp + `
 
 ` + exactHelp,
+		Example: `  kb meta unset acme:designs/login summary
+  kb meta unset acme:designs/login status`,
 		Args: arguments([]string{"<document>", "<field>"}),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
 			return a.change(ctx, args[0], args[1], func(s stores, in docstore.Input) (docstore.Written, error) {
@@ -75,19 +79,21 @@ func (a *app) newMetaAddCmd() *cobra.Command {
 	return a.newItemsCmd("add", false, "Add items to a list", `Add items to a list or relation field of a document, in one change, and print the
 document's address. An item that the field holds is left as it is. An item of a
 relation is the address, full id, or alias of a document, and is saved as its id.
-An empty item is refused.`, stores.MetaAdd)
+An empty item is refused.`, `  kb meta add acme:designs/login tags auth api
+  kb meta add acme:designs/login related acme:designs/session`, stores.MetaAdd)
 }
 
 func (a *app) newMetaRemoveCmd() *cobra.Command {
 	return a.newItemsCmd("remove", true, "Remove items from a list", `Remove items from a list or relation field of a document, in one change, and
 print the document's address. An item that the field does not hold is ignored. An
 item of a relation is the address, full id, or alias of a document; one that is
-gone is removed by the id that the field holds.`, stores.MetaRemove)
+gone is removed by the id that the field holds.`, `  kb meta remove acme:designs/login tags draft
+  kb meta remove acme:designs/login related k7m2p9x4qa`, stores.MetaRemove)
 }
 
 // newItemsCmd returns a command that changes the items of a field with write.
 // takesEmpty is as in values.
-func (a *app) newItemsCmd(verb string, takesEmpty bool, short, long string, write func(stores, context.Context, docstore.Input, string, ...string) (docstore.Written, error)) *cobra.Command {
+func (a *app) newItemsCmd(verb string, takesEmpty bool, short, long, example string, write func(stores, context.Context, docstore.Input, string, ...string) (docstore.Written, error)) *cobra.Command {
 	return &cobra.Command{
 		Use:   verb + " <document> <field> <value>...",
 		Short: short,
@@ -100,7 +106,8 @@ Each item is an argument of its own: a comma or a line break never separates two
 ` + stdinHelp + `
 
 ` + exactHelp,
-		Args: arguments([]string{"<document>", "<field>", "<value>..."}),
+		Example: example,
+		Args:    arguments([]string{"<document>", "<field>", "<value>..."}),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
 			values, err := a.values(ctx, args[2:], takesEmpty, "")
 			if err != nil {
@@ -126,6 +133,8 @@ one of --before, --after, --first, and --last. The document given to --before or
 ` + writeHelp + `
 
 ` + exactHelp,
+		Example: `  kb order acme:designs/login --first
+  kb order acme:designs/login --after acme:designs/overview`,
 		Args: arguments([]string{"<document>"}),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
 			var places []docstore.Place
@@ -176,6 +185,8 @@ listed last, and kb order places it.
 A document that is checked out on this machine cannot be moved.
 
 ` + exactHelp,
+		Example: `  kb move acme:designs/login acme:designs/sign-in
+  kb move acme:designs/login acme:archive/login`,
 		Args: arguments([]string{"<document>", "<store>:<dir>/<name>"}),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
 			r, err := a.openReading(false)
@@ -203,6 +214,8 @@ referenced_by: notice.
 A document that is checked out on this machine cannot be deleted.
 
 ` + exactHelp,
+		Example: `  kb delete acme:notes/scratch --force
+  kb delete k7m2p9x4qa --force`,
 		Args: arguments([]string{"<document>"}),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
 			if !force {

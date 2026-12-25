@@ -28,12 +28,17 @@ Keys:
                               machine; default false`
 
 func (a *app) newConfigCmd() *cobra.Command {
-	cmd := group("config", "Read and change this machine's settings",
+	cmd := group("config", "Read and change this machine's settings", `  kb config get
+  kb config set author.name "Ada Lovelace"
+  kb config set stores.acme.sync-ttl 1m`,
 		&cobra.Command{
 			Use:   "get [<key>]",
 			Short: "Print a saved setting, or the whole config",
 			Long: `Print the saved value of a key, or an empty line when none is saved. With no
 key, print the config file.`,
+			Example: `  kb config get
+  kb config get sync-ttl
+  kb config get stores.acme.readonly`,
 			Args: arguments(nil, "<key>"),
 			RunE: a.run(a.configGet),
 		},
@@ -41,14 +46,19 @@ key, print the config file.`,
 			Use:   "set <key> <value>",
 			Short: "Save a setting",
 			Long:  `Save a setting and print its new value. The previous value is a notice on stderr.`,
-			Args:  arguments([]string{"<key>", "<value>"}),
-			RunE:  a.run(a.configSet),
+			Example: `  kb config set author.email me@example.com
+  kb config set lock-age-warning 48h
+  kb config set stores.acme.readonly true`,
+			Args: arguments([]string{"<key>", "<value>"}),
+			RunE: a.run(a.configSet),
 		},
 		&cobra.Command{
 			Use:   "unset <key>",
 			Short: "Remove a setting",
 			Long: `Remove a setting and print the value that now applies. The previous value is a
 notice on stderr.`,
+			Example: `  kb config unset sync-ttl
+  kb config unset stores.acme.readonly`,
 			Args: arguments([]string{"<key>"}),
 			RunE: a.run(a.configUnset),
 		},

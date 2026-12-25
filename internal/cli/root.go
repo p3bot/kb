@@ -25,15 +25,20 @@ Exit codes: 0 success, 1 failure, 2 usage, 3 not found, 4 permission,
 5 conflict, 75 transient (retry can help), 78 configuration, and 128 plus the
 signal number when a signal ends the run.
 
-Environment: KB_DEBUG=1 is --debug.`
+Environment: KB_DEBUG=1 is --debug. GITHUB_TOKEN is the token for GitHub, and
+without it kb runs gh auth token. HTTPS_PROXY, NO_PROXY, and SSL_CERT_FILE are the
+only network settings; those in the git config are ignored.`
 )
 
 func (a *app) newRoot() *cobra.Command {
-	root := group("kb", "Agent knowledge base",
+	root := group("kb", "Agent knowledge base", `  kb store list
+  kb search login token
+  kb checkout acme:designs/login`,
 		a.newGetCmd(), a.newListCmd(), a.newSearchCmd(), a.newMetaCmd(),
 		a.newCreateCmd(), a.newCheckoutCmd(), a.newCheckinCmd(), a.newDiscardCmd(), a.newDiffCmd(), a.newAttachCmd(),
 		a.newMoveCmd(), a.newDeleteCmd(), a.newOrderCmd(),
-		a.newStoreCmd(), a.newLockCmd(), a.newSyncCmd(), a.newReindexCmd(), a.newConfigCmd())
+		a.newStoreCmd(), a.newLockCmd(), a.newSyncCmd(), a.newReindexCmd(), a.newDoctorCmd(),
+		a.newConfigCmd(), a.newSkillCmd())
 	root.Long = rootLong
 	root.SilenceErrors = true
 	root.SilenceUsage = true
@@ -91,22 +96,31 @@ func (a *app) run(f func(ctx context.Context, args []string) (reply, error)) fun
 	}
 }
 
+// helpOnly is the annotation of a command that only holds others.
+const helpOnly = "help-only"
+
 // group returns a command that only holds others, and prints its help when it is
 // run without one.
-func group(use, short string, subs ...*cobra.Command) *cobra.Command {
+func group(use, short, example string, subs ...*cobra.Command) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   use,
-		Short: short,
-		Args: func(cmd *cobra.Command, args []string) error {
-			if len(args) == 0 {
-				return nil
-			}
-			return errUnknownCommand(cmd, args[0])
-		},
-		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+		Use:         use,
+		Short:       short,
+		Example:     example,
+		Args:        onlySubcommands,
+		Annotations: map[string]string{helpOnly: ""},
+		RunE:        func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
 	cmd.AddCommand(subs...)
 	return cmd
+}
+
+// onlySubcommands refuses an argument to a command that holds others, since it
+// can only be a command that does not exist.
+func onlySubcommands(cmd *cobra.Command, args []string) error {
+	if len(args) == 0 {
+		return nil
+	}
+	return errUnknownCommand(cmd, args[0])
 }
 
 func errUnknownCommand(parent *cobra.Command, name string) error {
@@ -125,6 +139,8 @@ func (a *app) newHelpCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "help [<command>...]",
 		Short: "Print the help of a command",
+		Example: `  kb help checkout
+  kb help store config`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			target := cmd.Root()
 			for _, name := range args {

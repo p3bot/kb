@@ -38,6 +38,8 @@ type machine struct {
 	stdin string
 	// open replaces docstore when it is set.
 	open func(docstore.Options) (stores, error)
+	// lookPath finds binaries, in place of exec.LookPath when it is set.
+	lookPath func(string) (string, error)
 	// extend adds commands to the tree.
 	extend func(*app, *cobra.Command)
 }
@@ -58,6 +60,10 @@ func (m *machine) system(stdout, stderr io.Writer) system {
 	if open == nil {
 		open = openDocstore
 	}
+	lookPath := m.lookPath
+	if lookPath == nil {
+		lookPath = exec.LookPath
+	}
 	return system{
 		stdin:  strings.NewReader(m.stdin),
 		stdout: stdout,
@@ -67,7 +73,7 @@ func (m *machine) system(stdout, stderr io.Writer) system {
 			Getenv:  func(name string) string { return m.env[name] },
 			HomeDir: func() (string, error) { return m.home, nil },
 		},
-		host:       githost.Env{Environ: environ, LookPath: exec.LookPath},
+		host:       githost.Env{Environ: environ, LookPath: lookPath},
 		hostname:   func() (string, error) { return "test", nil },
 		getwd:      func() (string, error) { return m.cwd, nil },
 		version:    version.Info{Version: "v1.2.3"},
@@ -157,7 +163,9 @@ func (m *machine) config() string {
 	return string(text)
 }
 
-func (m *machine) docstore() *docstore.Stores {
+func (m *machine) docstore() *docstore.Stores { return m.docstoreAt(time.Now) }
+
+func (m *machine) docstoreAt(now func() time.Time) *docstore.Stores {
 	m.t.Helper()
 	sys := m.system(nil, nil)
 	layout, err := docstore.DefaultLayout(sys.dirs)
@@ -165,7 +173,7 @@ func (m *machine) docstore() *docstore.Stores {
 		m.t.Fatal(err)
 	}
 	s, err := docstore.New(docstore.Options{
-		Layout: layout, Git: sys.host.GitEnv(), Host: "test",
+		Layout: layout, Git: sys.host.GitEnv(), Host: "test", Now: now,
 		Settings: docstore.Settings{Identity: gitcli.Identity{Name: "Test", Email: "test@example.com"}},
 	})
 	if err != nil {

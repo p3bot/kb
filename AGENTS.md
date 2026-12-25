@@ -35,20 +35,25 @@ Guidance for AI agents working in this repository. `kb` is the p3bot agent knowl
 | `kb store forget <store> [--force]` | Removes a store from this machine and prints its name. A local store needs `--force` |
 | `kb store config get <store>` | The store's `config.cue` at the head, valid or not |
 | `kb sync [<store>...]`, `kb reindex` | Tries every store, prints a row for each synced or failed, or the name of each rebuilt |
+| `kb doctor` | The problems found as TSV, errors first. Exit 1 when one is an error, 0 for warnings alone, and `healthy:` when there are none |
 | `kb config get [<key>]` | The saved value, or an empty line when none is saved; with no key, the config file as it is |
 | `kb config set <key> <value>` | Saves a setting and prints its new value |
 | `kb config unset <key>` | Removes a setting and prints the value that now applies |
+| `kb skill` | The embedded `SKILL.md` |
+| `kb skill install [<agent>...] [--local]` | Installs the skill for agents and prints the path of each file written |
+| `kb skill list [--local]` | The installed copies and the agents that read each, as TSV |
+| `kb skill uninstall [<agent>...] [--local]` | Removes the installed copies and prints what was removed or kept, as TSV |
 
 The four document reads take `--refresh`. `list` and `search` take `--limit`, `--next`, and `--fields`.
 
-Add a command in the change that builds it, never a stub. Command names, flags, exit codes, error codes, notice tokens, and text fields are a contract once released: additions are minor, removals and renames major.
+Add a command in the change that builds it, never a stub, with its line in `internal/cli/SKILL.md` and two or three examples in its help. Command names, flags, exit codes, error codes, notice tokens, and text fields are a contract once released: additions are minor, removals and renames major.
 
 ## Layout
 
 | Path | Contents |
 | --- | --- |
 | `cmd/kb` | Entry point. The only package outside `internal/`, since kb publishes no Go package |
-| `internal/cli` | The Cobra tree, the error boundary (`app.execute`), docstore construction, and tracing. One app and tree for each run, and no package-level flag state |
+| `internal/cli` | The Cobra tree, the error boundary (`app.execute`), docstore construction, tracing, and the embedded `SKILL.md`. One app and tree for each run, and no package-level flag state |
 | `internal/config` | `config.cue`: keys, decoding, comment-preserving edits, the key a per-store setting is saved under, the saved settings a change of alias or a forget affects, and the mapping to `docstore.Settings` |
 | `internal/render` | The text contract: field selection, label-value pairs, single values, times, page hints, and notices |
 | `docs/` | Research on ref locking, with harnesses that are their own Go modules |
@@ -87,6 +92,8 @@ Tests never touch the real machine or the network. `internal/cli` tests drive `a
 - An `INTERRUPTED` fix says to run the command again. A command whose rerun could be wrong sets `reply.interrupted` from what it did: `checkedIn` for a kept or ended checkout, `create` when docstore returned no result, `wrote` for a change that was committed or staged, and `lock release` for every failed release, since a rerun could end the lock of a new holder. `lock release` gives a transient error the same fix
 - A checkout is named only by its path. `checkoutPath` refuses an address or an id, and resolves a relative path against the cwd, as `absolute` does for every file argument
 - Name a document in output with `documentName`: its address, or its id when it has none, as a document never committed has. `meta get` prints the id as that document's `address` too
+- `kb doctor` prints docstore's results unchanged and never re-classifies one. kb adds one check of its own: settings that cannot be loaded, from a `config.cue` that is not valid or a home directory that is not known, are a result, and no store is then checked, since the write probe could reach a store that the settings make read-only here
+- The `kb skill` commands are thin calls into `x/skill`, and return its errors unchanged
 - A notice is `<token>: <message>`. Tokens are constants in `internal/render`; declare one in the change that first prints it
 
 ## Errors
@@ -98,6 +105,12 @@ Tests never touch the real machine or the network. `internal/cli` tests drive `a
 - A command that tries several stores prints one `<verb>_failed:` line for each that failed, with its code, reason, and fix, and returns `fault.Rollup`'s error. kb adds no roll-up rule
 - Under `--refresh` a store served stale is a failure, whose error replaces the result, `NOT_FOUND`, `AMBIGUOUS`, and a refused field name, since only a fresh read settles those. Any other error stands. Wrap `errNoField` in a refusal that a stale schema could cause
 - `withFix` gives an error another fix and keeps all else. Use it only when kb knows a better next action than x does
+
+## Skill and help
+
+- `internal/cli/SKILL.md` is the skill, written with `start get contexts:skill/writing`. `catalogue_test.go` fails when its Commands block and the tree differ, and when it, the README, the docstore vocabulary, or an example names a command or flag that does not exist
+- The skill holds no deferred command and no pinned address. Its exit code section names no error code but `LOCKED` and `FENCED`
+- A command that only holds others comes from `group`, which marks it with the `helpOnly` annotation, so the skill needs no line for it
 
 ## Config
 

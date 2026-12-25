@@ -34,6 +34,9 @@ of its file is printed.
 --meta gives the document metadata, which its first checkin saves. The value is
 everything after the first =, taken literally. Repeat the flag for another field,
 or for another item of a list; a comma never separates items.`,
+		Example: `  kb create acme:designs/login
+  kb create acme:notes/standup --file notes.md --meta status=draft
+  kb create acme:notes/standup --file - --meta tags=api --meta tags=auth < notes.md`,
 		Args: arguments([]string{"<store>:<dir>/<name>"}),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
 			return a.create(ctx, args[0], file, meta)

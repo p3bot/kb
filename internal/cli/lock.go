@@ -23,7 +23,8 @@ import (
 var lockFields = []string{"store", "address", "id", "kind", "holder", "host", "started", "age", "problem"}
 
 func (a *app) newLockCmd() *cobra.Command {
-	return group("lock", "Show who is editing documents", a.newLockListCmd(), a.newLockGetCmd(), a.newLockReleaseCmd())
+	return group("lock", "Show who is editing documents", `  kb lock list
+  kb lock get acme:designs/login`, a.newLockListCmd(), a.newLockGetCmd(), a.newLockReleaseCmd())
 }
 
 func (a *app) newLockListCmd() *cobra.Command {
@@ -39,6 +40,8 @@ command is changing. The address is empty when no document has the id. A problem
 says why kb cannot read a lock, which is held all the same.
 
 Locks are read from each store's host, never from this machine's copy.`,
+		Example: `  kb lock list
+  kb lock list acme --fields address,holder,host,age`,
 		Args: arguments(nil, "<store>"),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
 			if len(args) > 0 && args[0] == "" {
@@ -159,6 +162,8 @@ never from this machine's copy.
 
 ` + documentHelp + ` The full id of a lock
 whose document does not exist is accepted too.`,
+		Example: `  kb lock get acme:designs/login
+  kb lock get k7m2p9x4qa`,
 		Args: arguments([]string{"<document>"}),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
 			r, err := a.openReading(false)
@@ -195,6 +200,8 @@ The holder can then no longer check in, so only the user decides to do this.
 
 ` + exactHelp + ` The full id of
 a lock whose document does not exist is accepted too.`,
+		Example: `  kb lock release acme:designs/login --force
+  kb lock release k7m2p9x4qa --force`,
 		Args: arguments([]string{"<document>"}),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
 			if !force {

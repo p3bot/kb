@@ -21,6 +21,8 @@ func (a *app) newSyncCmd() *cobra.Command {
 		Long: `Sync the stores named, or every store, whatever their sync-ttl. Each is listed as
 tab-separated values with no header: its name, ok or failed, and when it last
 synced. A store on this machine only has nothing to sync.`,
+		Example: `  kb sync
+  kb sync acme docs`,
 		Args: cobra.ArbitraryArgs,
 		RunE: a.run(a.sync),
 	}
@@ -31,8 +33,10 @@ func (a *app) newReindexCmd() *cobra.Command {
 		Use:   "reindex",
 		Short: "Rebuild the search index of every store",
 		Long:  `Rebuild the search index of every store, and print the name of each one rebuilt.`,
-		Args:  arguments(nil),
-		RunE:  a.run(a.reindex),
+		Example: `  kb reindex
+  kb reindex --debug`,
+		Args: arguments(nil),
+		RunE: a.run(a.reindex),
 	}
 }
 

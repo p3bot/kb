@@ -18,7 +18,8 @@ import (
 )
 
 func (a *app) newMetaCmd() *cobra.Command {
-	return group("meta", "Read and change a document's metadata",
+	return group("meta", "Read and change a document's metadata", `  kb meta get acme:designs/login
+  kb meta set acme:designs/login status accepted`,
 		a.newMetaGetCmd(), a.newMetaSetCmd(), a.newMetaUnsetCmd(), a.newMetaAddCmd(), a.newMetaRemoveCmd())
 }
 
@@ -38,6 +39,9 @@ item of a list. A staged: notice tells of a staged change, and --staged prints
 the value that the next checkin would leave.
 
 ` + documentHelp,
+		Example: `  kb meta get acme:designs/login
+  kb meta get acme:designs/login status
+  kb meta get acme:designs/login status --staged`,
 		Args: arguments([]string{"<document>"}, "<field>"),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
 			if len(args) > 1 {

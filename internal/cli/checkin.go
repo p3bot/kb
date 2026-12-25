@@ -29,6 +29,8 @@ change: review it with kb diff <path>, then check in again.
 A new document takes its name from its file, <id>-<name>.md.
 
 ` + checkoutHelp,
+		Example: `  kb checkin ~/.agents/p3bot/kb/checkouts/acme-x4p2k9m7qa/k7m2p9x4qa/b3d5/k7m2p9x4qa-login.md
+  kb checkin .`,
 		Args: arguments([]string{"<path>"}),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
 			path, err := a.checkoutPath(args[0])
@@ -175,6 +177,8 @@ document stays as committed; a new one is never saved. Discard only a checkout
 that this session made, or that the user says to discard.
 
 ` + checkoutHelp,
+		Example: `  kb discard ~/.agents/p3bot/kb/checkouts/acme-x4p2k9m7qa/k7m2p9x4qa/b3d5/k7m2p9x4qa-login.md
+  kb discard .`,
 		Args: arguments([]string{"<path>"}),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
 			return a.discard(ctx, args[0])

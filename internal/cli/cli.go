@@ -79,6 +79,7 @@ type stores interface {
 	ListLocks(ctx context.Context, store string) (docstore.LockList, error)
 	GetLock(ctx context.Context, in docstore.Input) (docstore.LockState, error)
 	ForceRelease(ctx context.Context, in docstore.Input) (docstore.ReleasedLock, error)
+	Doctor(ctx context.Context) (docstore.Health, error)
 }
 
 func openDocstore(opts docstore.Options) (stores, error) { return docstore.New(opts) }

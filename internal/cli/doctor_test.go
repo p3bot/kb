@@ -1,0 +1,155 @@
+package cli
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/p3bot/x/clikit/interrupt"
+	"github.com/p3bot/x/doc/docstore"
+)
+
+const healthy = "healthy: every check ran and found nothing\n"
+
+// row checks that kb doctor printed one row that starts with the fields given,
+// and returns its problem and fix.
+func row(t *testing.T, got result, fields ...string) string {
+	t.Helper()
+	rest, ok := strings.CutPrefix(got.stdout, strings.Join(fields, "\t")+"\t")
+	if !ok || strings.Count(got.stdout, "\n") != 1 || strings.Count(rest, "\t") != 1 {
+		t.Errorf("doctor = %+v, want one row that starts with %q", got, fields)
+	}
+	return rest
+}
+
+func TestDoctorHealthy(t *testing.T) {
+	t.Parallel()
+	l := newLibrary(t, "acme")
+	l.add("acme:doc", "# Doc\n")
+	l.want("", healthy, "doctor")
+	l.checkout("acme:doc")
+	l.want("", healthy, "doctor")
+}
+
+func TestDoctorNoIdentity(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.store("")
+	got := m.run("doctor")
+	if fix := row(t, got, "error", "CONFIG_INVALID", "acme"); !strings.Contains(fix, "kb config set author.name") {
+		t.Errorf("row %q does not say how to set the author", fix)
+	}
+	if got.exit != 1 || !strings.HasPrefix(got.stderr, "Error: ") {
+		t.Errorf("doctor = %+v, want exit 1 and no healthy notice", got)
+	}
+	has(t, got, "UNHEALTHY")
+}
+
+func TestDoctorOldCheckout(t *testing.T) {
+	t.Parallel()
+	l := newLibrary(t, "acme")
+	l.add("acme:doc", "# Doc\n")
+	past := l.docstoreAt(func() time.Time { return time.Now().Add(-48 * time.Hour) })
+	made := must(past.Checkout(context.Background(), docstore.Input{Text: "acme:doc"}))(t)
+
+	got := l.run("doctor")
+	rest := row(t, got, "warning", "OLD_CHECKOUT", "acme:doc")
+	for _, part := range []string{made.Path, "held by Test on test", "only the user decides", "kb discard "} {
+		if !strings.Contains(rest, part) {
+			t.Errorf("row %q does not contain %q", rest, part)
+		}
+	}
+	if got.exit != 0 || got.stderr != "" {
+		t.Errorf("doctor = %+v, want exit 0 and nothing on stderr", got)
+	}
+	l.run("config", "set", "lock-age-warning", "0")
+	l.want("", healthy, "doctor")
+}
+
+func TestDoctorIncompleteCheck(t *testing.T) {
+	t.Parallel()
+	l := newLibrary(t, "acme")
+	l.add("acme:doc", "# Doc\n")
+	l.checkout("acme:doc")
+	records, err := filepath.Glob(filepath.Join(l.home, ".local", "state", "kb", "stores", "*", "checkouts", "*"))
+	if err != nil || len(records) != 1 {
+		t.Fatalf("checkout records = %q, %v", records, err)
+	}
+	if err := os.WriteFile(records[0], []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := l.run("doctor")
+	if got.exit != 0 || !strings.Contains(got.stdout, "warning\tCHECK_INCOMPLETE\tacme\t") || got.stderr != "" {
+		t.Errorf("doctor = %+v, want a CHECK_INCOMPLETE warning, exit 0, and no healthy notice", got)
+	}
+}
+
+func TestDoctorPrintsResultsAsGiven(t *testing.T) {
+	t.Parallel()
+	check := func(level docstore.CheckLevel, code, subject string) docstore.CheckResult {
+		return docstore.CheckResult{Level: level, Code: code, Subject: subject, Problem: "a\tb", Fix: "do"}
+	}
+	acme, other := hostedStore("acme"), hostedStore("acme")
+	other.Key, other.Alias, other.AddressName = "other-key", "work", "work"
+	health := docstore.Health{
+		Machine: []docstore.CheckResult{check(docstore.LevelWarning, "M1", ""), check(docstore.LevelError, "M2", "")},
+		Stores: []docstore.StoreHealth{
+			{Store: acme, Results: []docstore.CheckResult{check(docstore.LevelWarning, "A1", "acme:x"), check(docstore.LevelError, "A2", "acme")}},
+			{Store: other},
+		},
+	}
+	got := withStub(t, stub{health: health}).run("doctor")
+	want := "error\tM2\t\ta b\tdo\nerror\tA2\tacme\ta b\tdo\nwarning\tM1\t\ta b\tdo\nwarning\tA1\tacme:x\ta b\tdo\n"
+	if got.stdout != want || got.exit != 1 {
+		t.Errorf("doctor = %+v, want\n%s", got, want)
+	}
+	has(t, got, "UNHEALTHY", "2 check results are errors")
+	hasNot(t, got, "aliased:", "healthy:")
+
+	health.Machine[0].Code = docstore.CheckInterruptedMove
+	has(t, withStub(t, stub{health: health}).run("doctor"), "aliased: work ")
+}
+
+// Without the settings no store may be probed, as one could be read-only here.
+func TestDoctorWithoutSettings(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		spoil func(*machine)
+		names string
+	}{
+		"invalid config": {func(m *machine) { m.writeConfig("author: 3\n") }, "config.cue"},
+		"no home":        {func(m *machine) { m.home = "" }, "home directory"},
+	} {
+		m := newMachine(t)
+		test.spoil(m)
+		m.open = func(docstore.Options) (stores, error) {
+			t.Errorf("%s: doctor opened the stores", name)
+			return stub{}, nil
+		}
+		got := m.run("doctor")
+		first, rest, _ := strings.Cut(got.stdout, "\n")
+		if got.exit != 1 || !strings.HasPrefix(first, "error\tCONFIG_INVALID\t\t") || !strings.Contains(first, test.names) {
+			t.Errorf("%s: doctor = %+v, want the cause as an error", name, got)
+		}
+		if !strings.HasPrefix(rest, "warning\tCHECK_INCOMPLETE\t\t") || !strings.HasSuffix(rest, "\tcorrect what the CONFIG_INVALID result names, then run kb doctor again\n") {
+			t.Errorf("%s: row %q does not say that the checks did not run", name, rest)
+		}
+		has(t, got, "UNHEALTHY")
+	}
+}
+
+func TestDoctorInterrupted(t *testing.T) {
+	t.Parallel()
+	l := newLibrary(t, "acme")
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(&interrupt.Error{Signal: syscall.SIGINT})
+	got := l.runContext(ctx, "doctor")
+	if got.stdout != "" || got.exit == 0 {
+		t.Errorf("doctor = %+v, want a failure and no results", got)
+	}
+	has(t, got, "INTERRUPTED")
+}

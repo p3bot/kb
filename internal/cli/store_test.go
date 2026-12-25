@@ -326,6 +326,7 @@ type stub struct {
 	lockErrs   map[string]error
 	lock       docstore.LockState
 	released   docstore.ReleasedLock
+	health     docstore.Health
 	err        error
 	// asked, when set, receives what an operation was called with.
 	asked func(any)
@@ -432,6 +433,8 @@ func (s stub) ForceRelease(_ context.Context, in docstore.Input) (docstore.Relea
 	s.ask(in)
 	return s.released, s.err
 }
+
+func (s stub) Doctor(context.Context) (docstore.Health, error) { return s.health, s.err }
 
 func withStub(t *testing.T, s stub) *machine {
 	t.Helper()
