@@ -6,10 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/p3bot/x/clikit/fault"
+	"github.com/p3bot/x/clikit/interrupt"
 	"github.com/p3bot/x/doc/docaddress"
 	"github.com/p3bot/x/doc/docformat"
 	"github.com/p3bot/x/doc/docstore"
@@ -213,6 +215,50 @@ func TestInterruptedStdin(t *testing.T) {
 	go func() { <-stdin.reading; cancel() }()
 	if _, err := readAll(ctx, stdin); !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestCreateFromPipe(t *testing.T) {
+	t.Parallel()
+	l := newLibrary(t, "acme")
+	pipe := filepath.Join(l.home, "pipe")
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(&interrupt.Error{Signal: syscall.SIGTERM})
+	interrupted := func(name string) {
+		t.Helper()
+		got := l.runContext(ctx, "create", "acme:doc", "--file", pipe)
+		if got.stdout != "" || !strings.Contains(got.stderr, "INTERRUPTED") {
+			t.Errorf("%s: got %+v, want an INTERRUPTED block", name, got)
+		}
+	}
+	interrupted("no writer")
+
+	// Opened for both, so that neither this open nor the one in kb waits.
+	writer := must(os.OpenFile(pipe, os.O_RDWR, 0))(t)
+	interrupted("a silent writer")
+	// Closing the last writer also ends the reads those two commands left.
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// A new pipe, since a read left on the first could take this text.
+	pipe = filepath.Join(l.home, "written")
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wrote := make(chan error, 1)
+	go func() { wrote <- os.WriteFile(pipe, []byte("# Doc\n"), 0) }()
+	if got := l.run("create", "acme:doc", "--file", pipe); got.stdout != "acme:doc\n" || got.exit != 0 {
+		t.Errorf("create = %+v", got)
+	}
+	if err := <-wrote; err != nil {
+		t.Error(err)
+	}
+	if got := l.run("get", "acme:doc"); got.stdout != "# Doc\n" {
+		t.Errorf("get = %+v", got)
 	}
 }
 

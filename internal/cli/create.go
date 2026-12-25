@@ -108,11 +108,13 @@ func fieldValues(meta []string) ([]docstore.FieldValue, error) {
 // readBody returns the contents of file, or of stdin when it is "-". It refuses
 // empty contents, which a failed command before a pipe leaves.
 func (a *app) readBody(ctx context.Context, file string) ([]byte, error) {
-	read := a.readFile
+	var body []byte
+	var err error
 	if file == "-" {
-		read = func(string) ([]byte, error) { return readAll(ctx, a.sys.stdin) }
+		body, err = readAll(ctx, a.sys.stdin)
+	} else {
+		body, err = a.readFile(ctx, file)
 	}
-	body, err := read(file)
 	if err == nil && len(body) == 0 {
 		return nil, fault.CodeInvalidArgument.New("the text given to --file is empty",
 			"check the file or the command that gives the text, or leave out --file to start the document and edit it")
@@ -120,14 +122,16 @@ func (a *app) readBody(ctx context.Context, file string) ([]byte, error) {
 	return body, err
 }
 
-// readFile returns the contents of the file given to --file.
-func (a *app) readFile(file string) ([]byte, error) {
+// readFile returns the contents of the file given to --file, which can be a pipe.
+func (a *app) readFile(ctx context.Context, file string) ([]byte, error) {
 	path, err := a.absolute(file)
 	if err != nil {
 		return nil, err
 	}
-	body, err := os.ReadFile(path)
+	body, err := untilDone(ctx, func() ([]byte, error) { return os.ReadFile(path) })
 	switch {
+	case ctx.Err() != nil && errors.Is(err, ctx.Err()):
+		return nil, err
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, fault.CodeNotFound.New("there is no file "+path, "check the path given to --file").WithCause(err)
 	case errors.Is(err, syscall.EISDIR):
@@ -138,25 +142,34 @@ func (a *app) readFile(file string) ([]byte, error) {
 	return body, nil
 }
 
-// readAll reads stdin to its end. A read of a terminal or pipe cannot be
-// stopped, so when ctx ends first it is left to end with the process.
+// readAll reads stdin to its end, or until ctx ends.
 func readAll(ctx context.Context, stdin io.Reader) ([]byte, error) {
+	return untilDone(ctx, func() ([]byte, error) {
+		body, err := io.ReadAll(stdin)
+		if err != nil {
+			return nil, fmt.Errorf("read stdin: %w", err)
+		}
+		return body, nil
+	})
+}
+
+// untilDone returns what read returns, or the error of ctx when that ends first.
+// Opening or reading a terminal or pipe cannot be stopped, so read is then left
+// to end with the process.
+func untilDone(ctx context.Context, read func() ([]byte, error)) ([]byte, error) {
 	type result struct {
 		body []byte
 		err  error
 	}
 	done := make(chan result, 1)
 	go func() {
-		body, err := io.ReadAll(stdin)
+		body, err := read()
 		done <- result{body, err}
 	}()
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case got := <-done:
-		if got.err != nil {
-			return nil, fmt.Errorf("read stdin: %w", got.err)
-		}
-		return got.body, nil
+		return got.body, got.err
 	}
 }

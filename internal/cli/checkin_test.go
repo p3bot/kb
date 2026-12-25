@@ -480,8 +480,6 @@ func TestCheckoutLocked(t *testing.T) {
 // did nothing.
 func TestInterruptedFix(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithCancelCause(context.Background())
-	cancel(&interrupt.Error{Signal: syscall.SIGTERM})
 	const path = "/copy/abc-doc.md"
 	info := docstore.CheckoutInfo{Store: hostedStore("acme"), Address: must(docaddress.Parse("acme:doc"))(t), ID: "abc", Ckid: "k123", Path: path}
 	kept := fault.CodeUnknown.New("stopped", "do this").WithDetails([2]string{"kept", "checkout"})
@@ -489,13 +487,8 @@ func TestInterruptedFix(t *testing.T) {
 		rerun      = "Fix:  rerun the command to finish the interrupted operation\n"
 		unreturned = "Fix:  run kb checkout; if this command left a checkout, run kb checkin <path> or kb discard <path> on it; if not, run the command again\n"
 	)
-	// A file, since a read of stdin can see the cancellation first.
-	body := filepath.Join(t.TempDir(), "body.md")
-	if err := os.WriteFile(body, []byte("# Doc\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	checkin := []string{"checkin", path}
-	whole := []string{"create", "acme:doc", "--file", body}
+	whole := []string{"create", "acme:doc", "--file", "-"}
 	for name, test := range map[string]struct {
 		args []string
 		done docstore.CheckedIn
@@ -536,7 +529,16 @@ func TestInterruptedFix(t *testing.T) {
 		if test.done.Ckid != "" {
 			err = fault.WithResult(err, test.done)
 		}
-		got := withStub(t, stub{checkedIn: test.done, err: err}).runContext(ctx, test.args...)
+		ctx, cancel := context.WithCancelCause(context.Background())
+		m := withStub(t, stub{checkedIn: test.done, err: err})
+		m.stdin = "# Doc\n"
+		// The signal comes once the stores are open, after any text is read.
+		open := m.open
+		m.open = func(o docstore.Options) (stores, error) {
+			cancel(&interrupt.Error{Signal: syscall.SIGTERM})
+			return open(o)
+		}
+		got := m.runContext(ctx, test.args...)
 		if !strings.Contains(got.stderr, "INTERRUPTED") || !strings.Contains(got.stderr, test.fix) {
 			t.Errorf("%s: got %+v, want INTERRUPTED with %q", name, got, test.fix)
 		}
