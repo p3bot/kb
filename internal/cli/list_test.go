@@ -24,7 +24,6 @@ func TestList(t *testing.T) {
 	l.want(designs, "", "list", "acme:designs/")
 	l.want("acme:readme\nacme:designs/store\nacme:designs/old/lock\n", "", "list", "acme:", "--recursive", "--fields", "address")
 	l.want("designs/\tdesigns/\t\nreadme\t"+id+"-readme.md\tTest\n", "", "list", "acme:", "--fields", "name,path,author")
-	l.fails("NOT_FOUND", 3, "list", "acme:nosuch")
 
 	for _, dir := range []string{"/", "acme:/", "acme:designs//", "designs", "./designs", "", "acme@v1:designs"} {
 		l.fails("INVALID_ARGUMENT", 2, "list", dir)
@@ -34,6 +33,33 @@ func TestList(t *testing.T) {
 	}
 	l.fails("NOT_FOUND", 3, "list", "nosuch:")
 	l.fails("NOT_FOUND", 3, "search", "x", "--store", "nosuch", "--fields", "nosuch")
+}
+
+func TestListMissingDirectory(t *testing.T) {
+	t.Parallel()
+	l := newLibrary(t, "acme", "empty")
+	l.add("acme:a/login", "# Login\n")
+
+	for dir, fix := range map[string]string{
+		"acme:nothere":       "run kb list acme: to",
+		"acme:M":             "run kb list acme: to",
+		"acme:a/nope/deeper": "run kb list acme:a to",
+		"acme:a/login":       "run kb get acme:a/login to",
+		"acme:a/login/":      "run kb get acme:a/login to",
+		"empty:nothere":      "run kb list empty: to",
+	} {
+		has(t, l.fails("NOT_FOUND", 3, "list", dir), "Fix:  "+fix)
+		has(t, l.fails("NOT_FOUND", 3, "list", dir, "--recursive"), "Fix:  "+fix)
+	}
+}
+
+func TestListEmptyStores(t *testing.T) {
+	t.Parallel()
+	l := newLibrary(t, "acme", "beta")
+	l.want("", "", "list")
+	l.want("", "", "list", "--recursive")
+	l.want("", "", "list", "acme:")
+	l.want("", "", "list", "acme:", "--recursive")
 }
 
 var nextToken = regexp.MustCompile(`^Showing (\d+-\d+ of \d+) \(--next (\S+)\)\n$`)

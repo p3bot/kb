@@ -62,6 +62,9 @@ func (a *app) newListCmd() *cobra.Command {
 order, as tab-separated values with no header. With no argument, list the top
 of every store.
 
+A directory exists while it holds a document at any depth; any other is
+NOT_FOUND. The top of an empty store lists nothing.
+
 ` + listingHelp,
 		Example: `  kb list
   kb list acme:designs --fields address,title,status
