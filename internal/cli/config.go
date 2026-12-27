@@ -69,7 +69,7 @@ notice on stderr.`,
 
 func (a *app) configGet(ctx context.Context, args []string) (reply, error) {
 	if len(args) == 0 {
-		layout, err := docstore.DefaultLayout(a.sys.dirs)
+		layout, err := a.layout()
 		if err != nil {
 			return reply{}, err
 		}
@@ -125,7 +125,7 @@ func (a *app) setting(ctx context.Context, given string) (setting, error) {
 	if err != nil {
 		return setting{}, err
 	}
-	layout, err := docstore.DefaultLayout(a.sys.dirs)
+	layout, err := a.layout()
 	if err != nil {
 		return setting{}, err
 	}

@@ -333,6 +333,10 @@ func TestCheckinRefusals(t *testing.T) {
 			},
 			"DOCUMENT_MISSING", 2, "-doc.md, or run kb discard ",
 		},
+		"emptied": {
+			func(t *testing.T, _ *library, path, _ string) { write(t, path, "") },
+			"DOCUMENT_EMPTY", 2, "kb delete acme:doc --force",
+		},
 		"deleted at the head": {
 			func(t *testing.T, l *library, path, id string) {
 				write(t, path, "mine")

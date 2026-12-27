@@ -79,6 +79,8 @@ kb skill uninstall [<agent>...] [--local]
 - Never check in or discard a checkout this session was not given. Listings, ages, and warnings are no permission to end another session's checkout
 - A checkout lock has no renewal and no deadline. It lasts until checkin or discard
 - Do not rename the document's file in a checkout; use `kb move`. One exception: when the checkin of a new document fails with `NAME_TAKEN`, follow the fix, which may be to rename it
+- A checkin refuses a document whose file the checkout emptied. Write the text again; an empty file is not a way to delete a document
+- A `missing` row of bare `kb checkout` has no file with the document's name, or its config.cue is gone, and it still blocks another checkout of that document or of the store's config. Its directory may still hold other files. If this session made the checkout, look there first: rename that file back if it is there under another name, or restore it. Otherwise copy out any file still needed, then discard the checkout. If this session did not make it, report the row and the files still in the directory to the user
 - Add an attachment with `kb attach`. Replace or remove one by overwriting or deleting its file in the checkout. Links use the stored filenames, and you correct them by hand
 - Change metadata only with `kb meta` and `kb order`. While the document is checked out on this machine the change is staged, and the checkin commits it
 - A store defines its own fields: `kb store config get <store>` lists them with their allowed values

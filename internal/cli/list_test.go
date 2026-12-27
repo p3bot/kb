@@ -24,7 +24,7 @@ func TestList(t *testing.T) {
 	l.want(designs, "", "list", "acme:designs/")
 	l.want("acme:readme\nacme:designs/store\nacme:designs/old/lock\n", "", "list", "acme:", "--recursive", "--fields", "address")
 	l.want("designs/\tdesigns/\t\nreadme\t"+id+"-readme.md\tTest\n", "", "list", "acme:", "--fields", "name,path,author")
-	l.want("", "", "list", "acme:nosuch")
+	l.fails("NOT_FOUND", 3, "list", "acme:nosuch")
 
 	for _, dir := range []string{"/", "acme:/", "acme:designs//", "designs", "./designs", "", "acme@v1:designs"} {
 		l.fails("INVALID_ARGUMENT", 2, "list", dir)

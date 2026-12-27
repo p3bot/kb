@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto/rand"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -185,6 +186,13 @@ func TestEmptyMetaValues(t *testing.T) {
 		t.Errorf("summary = %q and tags = %q after the refusals", summary, tags)
 	}
 
+	has(t, l.refuses("INVALID_VALUE", 2, "meta", "add", "acme:doc", "tags", "a", " "), "is empty")
+	l.commitsOnce("acme:doc", "meta", "add", "acme:doc", "tags", " pad ")
+	if got := l.field("tags"); got != "pad\n" {
+		t.Errorf("tags = %q, want the item without its whitespace", got)
+	}
+	l.commitsOnce("acme:doc", "meta", "remove", "acme:doc", "tags", "pad")
+
 	// An empty item written outside kb can still be removed.
 	l.commitsOnce("acme:doc", "meta", "add", "acme:doc", "tags", "a", "blank")
 	row := must(docformat.RowPath(id))(t)
@@ -265,6 +273,44 @@ func TestOrder(t *testing.T) {
 	}
 	l.refuses("INVALID_ARGUMENT", 2, "order", "acme:a", "--before", "")
 	l.refuses("NOT_FOUND", 3, "order", "acme:a", "--before", "su")
+}
+
+// The order commands that doctor prints run as they are.
+func TestDoctorOrderFixes(t *testing.T) {
+	t.Parallel()
+	l := newLibrary(t, "acme")
+	first, second := l.add("acme:a", "# A\n"), l.add("acme:b", "# B\n")
+	runs := func(code, subject, command string) {
+		t.Helper()
+		if fix := row(t, l.run("doctor"), "warning", code, subject); !strings.Contains(fix, "run "+command) {
+			t.Errorf("row %q does not contain %q", fix, command)
+		}
+		if got := l.run(strings.Fields(command)[1:]...); got.exit != 0 {
+			t.Errorf("%s = %+v", command, got)
+		}
+		l.want("", healthy, "doctor")
+	}
+
+	commitFile(l.machine, l.dirs["acme"], must(docformat.MintID(rand.Reader))(t)+"-bare.md", "# Bare\n")
+	runs("ROW_MISSING", "acme:bare", "kb order acme:bare --last")
+
+	order := func(id string) (path, source, key string) {
+		path = must(docformat.RowPath(id))(t)
+		source = gitIn(l.machine, l.dirs["acme"])("", "show", "HEAD:.docstore/"+path)
+		_, rest, _ := strings.Cut(source, "order:")
+		key, _, _ = strings.Cut(rest, "\n")
+		return path, source, key
+	}
+	_, _, held := order(first)
+	path, source, key := order(second)
+	commitFile(l.machine, l.dirs["acme"], path, strings.Replace(source, "order:"+key, "order:"+held, 1)+"\n")
+	// Documents with one key are listed by id.
+	before, after := "acme:a", "acme:b"
+	if second < first {
+		before, after = after, before
+	}
+	runs("EQUAL_ORDER_KEYS", "acme:", "kb order --after "+before+" "+after)
+	l.want(before+"\n"+after+"\nacme:bare\n", "", "list", "acme:", "--fields", "address")
 }
 
 func TestMove(t *testing.T) {
@@ -573,6 +619,19 @@ func TestFailedLockRelease(t *testing.T) {
 
 	refused := fault.CodeAuthExpired.New("the token expired", "renew it")
 	has(t, withStub(t, stub{err: refused}).fails("AUTH_EXPIRED", 4, release...), "renew it")
+}
+
+// A command in a fix is safe to paste whatever the document is called.
+func TestFixesQuoteTheDocument(t *testing.T) {
+	t.Parallel()
+	const document, quoted = "acme:Bad $(x);y/e", "'acme:Bad $(x);y/e'"
+	m := newMachine(t)
+	has(t, m.fails("INPUT_REQUIRED", 2, "delete", document), "run kb delete "+quoted+" --force")
+	has(t, m.fails("INVALID_ARGUMENT", 2, "meta", "set", document, "a b", ""), "run kb meta unset "+quoted+" 'a b'")
+	locks := []string{"run kb lock get " + quoted, "run kb lock release " + quoted + " --force"}
+	has(t, m.fails("INPUT_REQUIRED", 2, "lock", "release", document), locks...)
+	failed := stub{err: fault.CodeUpstreamError.New("no answer", "run the command again")}
+	has(t, withStub(t, failed).fails("UPSTREAM_ERROR", 75, "lock", "release", document, "--force"), locks...)
 }
 
 func TestForceIsCheckedBeforeTheStoresOpen(t *testing.T) {

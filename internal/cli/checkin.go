@@ -11,6 +11,7 @@ import (
 	"github.com/p3bot/x/clikit/fault"
 	"github.com/p3bot/x/doc/docformat"
 	"github.com/p3bot/x/doc/docstore"
+	"github.com/p3bot/x/git/gitlock"
 
 	"github.com/p3bot/kb/internal/render"
 )
@@ -25,6 +26,9 @@ print the document's address. A checkout with no change ends without a commit.
 A checkin that is refused keeps the checkout and prints the path of its file. When
 another writer changed the same document, the checkout first takes in their
 change: review it with kb diff <path>, then check in again.
+
+A document that the checkout emptied is refused. To delete a document instead,
+discard the checkout and run kb delete.
 
 A new document takes its name from its file, <id>-<name>.md.
 
@@ -68,10 +72,10 @@ func (r *reading) checkedIn(ctx context.Context, done docstore.CheckedIn, err er
 	switch {
 	case checkoutKept(done, err):
 		rep.out = render.Value(done.Path)
-		rep.interrupted = "run " + v.Checkin.Expand(done.Path) + " to finish"
+		rep.interrupted = "run " + v.Checkin.Expand(gitlock.Literal(done.Path)) + " to finish"
 		if done.Rebase != nil {
-			rep.interrupted = "run " + v.Diff.Expand(done.Path) + " to review the rebase and settle any conflict, then run " +
-				v.Checkin.Expand(done.Path)
+			rep.interrupted = "run " + v.Diff.Expand(gitlock.Literal(done.Path)) + " to review the rebase and settle any conflict, then run " +
+				v.Checkin.Expand(gitlock.Literal(done.Path))
 		}
 	case done.Commit != "":
 		rep.out = render.Value(r.checkoutName(done.CheckoutInfo))
@@ -85,8 +89,8 @@ func (r *reading) checkedIn(ctx context.Context, done docstore.CheckedIn, err er
 		// There is no result to show: another command ended the checkout, or the
 		// checkin of a create stopped before it opened the checkout, which is then
 		// still there.
-		rep.interrupted = "run " + v.Checkouts.Expand("") + "; if " + done.Path + " is listed, run " +
-			v.Checkin.Expand(done.Path) + " or " + v.Discard.Expand(done.Path) + "; if it is not, run the command again"
+		rep.interrupted = "run " + v.Checkouts.Expand() + "; if " + done.Path + " is listed, run " +
+			v.Checkin.Expand(gitlock.Literal(done.Path)) + " or " + v.Discard.Expand(gitlock.Literal(done.Path)) + "; if it is not, run the command again"
 		err = fault.WithResult(err, nil)
 	}
 	return r.finish(ctx, rep, err, nil)
@@ -136,7 +140,7 @@ func (r *reading) rebased(c docstore.CheckoutInfo, b docstore.Rebase, review boo
 	}
 	text += "; the checkout now holds the head's changes too"
 	if review {
-		text += ": run " + vocabulary().Diff.Expand(c.Path) + " to review it"
+		text += ": run " + vocabulary().Diff.Expand(gitlock.Literal(c.Path)) + " to review it"
 	}
 	if len(b.RowConflicts) > 0 {
 		fields := make([]string, len(b.RowConflicts))
@@ -144,7 +148,7 @@ func (r *reading) rebased(c docstore.CheckoutInfo, b docstore.Rebase, review boo
 			fields[i] = fmt.Sprintf("%s (head %s, staged %s)", f.Field, orNone(f.Head), orNone(f.Staged))
 		}
 		text += "; the head also changed staged metadata, and the next checkin commits the staged values: " +
-			strings.Join(fields, ", ") + "; run " + vocabulary().MetaGet.Expand(r.checkoutName(c)) + " to review them"
+			strings.Join(fields, ", ") + "; run " + vocabulary().MetaGet.Expand(gitlock.Literal(r.checkoutName(c))) + " to review them"
 	}
 	return render.Noticef(render.TokenRebased, "%s", text)
 }

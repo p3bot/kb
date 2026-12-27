@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -10,6 +9,7 @@ import (
 	"github.com/p3bot/x/clikit/fault"
 	"github.com/p3bot/x/clikit/output"
 	"github.com/p3bot/x/doc/docstore"
+	"github.com/p3bot/x/git/gitlock"
 
 	"github.com/p3bot/kb/internal/render"
 )
@@ -131,7 +131,11 @@ func rollUpSync(requested int, tried []attempt) ([]render.Notice, error) {
 	return rollUp(requested, tried, render.TokenSyncFailed, fault.Rollup{
 		Summary: "stores not synced",
 		Retry: func(names []string) string {
-			return "run " + vocabulary().Sync.Expand(strings.Join(names, " "))
+			stores := make([]gitlock.Arg, len(names))
+			for i, name := range names {
+				stores[i] = gitlock.Literal(name)
+			}
+			return "run " + vocabulary().Sync.Expand(stores...)
 		},
 	})
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/p3bot/x/clikit/output"
 	"github.com/p3bot/x/doc/docaddress"
 	"github.com/p3bot/x/doc/docstore"
+	"github.com/p3bot/x/git/gitlock"
 
 	"github.com/p3bot/kb/internal/render"
 )
@@ -39,8 +40,10 @@ exclusive, the document is locked until then.
 With no argument, list this machine's checkouts, oldest first, as tab-separated
 values with no header: ` + strings.Join(checkoutFields, ", ") + `. The state is one of:
   unfinished  its files are not complete: it is starting, or failed to start
-  unknown     whether it is stale could not be checked; treat it as live
   stale       it lost its lock, or another checkout took its place
+  missing     no file has its document's name, or its config.cue is gone; its directory
+              may still hold other files
+  unknown     whether it is stale could not be checked; treat it as live
   new         its document was never checked in
   live        none of these
 Whatever its state, another session may hold a checkout: discard only one that this
@@ -112,7 +115,7 @@ func (r *reading) checkedOut(ctx context.Context, made docstore.Checkout, staged
 	if made.Policy != "" {
 		about += ", policy " + string(made.Policy)
 	}
-	notices := []render.Notice{render.Noticef(render.TokenCheckedOut, "%s; to save the edit, run %s", about, vocabulary().Checkin.Expand(made.Path))}
+	notices := []render.Notice{render.Noticef(render.TokenCheckedOut, "%s; to save the edit, run %s", about, vocabulary().Checkin.Expand(gitlock.Literal(made.Path)))}
 	if made.New {
 		notices = append(notices, neverCheckedIn(made.ID))
 	}
@@ -144,7 +147,7 @@ func neverCheckedIn(id string) render.Notice {
 // fields is empty when their names are not known.
 func stagedFields(name string, fields []string) render.Notice {
 	return render.Noticef(render.TokenStaged, "the next checkin commits the %s; %s shows the values",
-		stagedMetadata(fields), vocabulary().MetaGet.Expand(name))
+		stagedMetadata(fields), vocabulary().MetaGet.Expand(gitlock.Literal(name)))
 }
 
 func stagedMetadata(fields []string) string {
@@ -198,10 +201,12 @@ func checkoutState(c docstore.CheckoutStatus) string {
 	switch {
 	case c.Unfinished:
 		return "unfinished"
-	case c.StaleErr != nil:
-		return stateUnknown
 	case c.Stale:
 		return "stale"
+	case c.Missing:
+		return "missing"
+	case c.StaleErr != nil:
+		return stateUnknown
 	case c.New:
 		return "new"
 	}
@@ -211,7 +216,7 @@ func checkoutState(c docstore.CheckoutStatus) string {
 // checkoutPath returns the argument that names a checkout as an absolute path. A
 // document is refused, since only the path tells one checkout from another.
 func (a *app) checkoutPath(text string) (string, error) {
-	fix := "run " + vocabulary().Checkouts.Expand("") + " for the paths of this machine's checkouts"
+	fix := "run " + vocabulary().Checkouts.Expand() + " for the paths of this machine's checkouts"
 	if text == "" {
 		return "", fault.CodeInvalidArgument.New("the path of the checkout is empty", fix)
 	}

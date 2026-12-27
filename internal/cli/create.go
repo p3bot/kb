@@ -15,6 +15,7 @@ import (
 
 	"github.com/p3bot/x/clikit/fault"
 	"github.com/p3bot/x/doc/docstore"
+	"github.com/p3bot/x/git/gitlock"
 )
 
 func (a *app) newCreateCmd() *cobra.Command {
@@ -33,7 +34,8 @@ of its file is printed.
 
 --meta gives the document metadata, which its first checkin saves. The value is
 everything after the first =, taken literally. Repeat the flag for another field,
-or for another item of a list; a comma never separates items.`,
+or for another item of a list; a comma never separates items. Whitespace around
+an item of a list is removed, and a blank item is refused.`,
 		Example: `  kb create acme:designs/login
   kb create acme:notes/standup --file notes.md --meta status=draft
   kb create acme:notes/standup --file - --meta tags=api --meta tags=auth < notes.md`,
@@ -85,8 +87,8 @@ func (a *app) create(ctx context.Context, address, file string, meta []string) (
 func unreturned[T any](rep reply, made T, err error) reply {
 	if _, ok := resultOf(made, err); !ok {
 		v := vocabulary()
-		rep.interrupted = "run " + v.Checkouts.Expand("") + "; if this command left a checkout, run " +
-			v.Checkin.Expand("<path>") + " or " + v.Discard.Expand("<path>") + " on it; if not, run the command again"
+		rep.interrupted = "run " + v.Checkouts.Expand() + "; if this command left a checkout, run " +
+			v.Checkin.Expand(gitlock.Placeholder("<path>")) + " or " + v.Discard.Expand(gitlock.Placeholder("<path>")) + " on it; if not, run the command again"
 	}
 	return rep
 }

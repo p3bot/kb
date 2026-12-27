@@ -17,6 +17,7 @@ import (
 	"github.com/p3bot/x/doc/docformat"
 	"github.com/p3bot/x/doc/docstore"
 	"github.com/p3bot/x/git/githost"
+	"github.com/p3bot/x/git/gitlock"
 
 	"github.com/p3bot/kb/internal/config"
 	"github.com/p3bot/kb/internal/render"
@@ -243,7 +244,7 @@ func (a *app) storeInitHosted(ctx context.Context, n docstore.NewHostedStore) (r
 	if created.Visibility == githost.VisibilityPublic {
 		notices = append(notices, render.Noticef(render.TokenPublic,
 			"anyone who can read %s can read its lock refs, which hold the holder's host and the document being edited; "+
-				"to take no locks, run %s, set policy: default: \"optimistic\" in the copy, and check it in", st.Repo, vocabulary().ConfigCheckout.Expand(st.AddressName)))
+				"to take no locks, run %s, set policy: default: \"optimistic\" in the copy, and check it in", st.Repo, vocabulary().ConfigCheckout.Expand(gitlock.Literal(st.AddressName))))
 	}
 	return reply{out: render.Value(st.AddressName), notices: append(notices, render.Aliased(st)...)}, err
 }
@@ -265,7 +266,8 @@ func (a *app) storeRegister(ctx context.Context, repo, alias string) (reply, err
 			has = "its alias is still " + st.Alias
 		}
 		notices = append(notices, render.Noticef(render.TokenExisting,
-			"%s was already registered as store %s; %s, which kb store alias %s <alias> changes", st.Repo, st.AddressName, has, st.AddressName))
+			"%s was already registered as store %s; %s, which %s changes", st.Repo, st.AddressName, has,
+			vocabulary().StoreAlias.Expand(gitlock.Literal(st.AddressName), gitlock.Placeholder("<alias>"))))
 	}
 	notices = append(notices, render.StoreNotices(added.Notices)...)
 	return reply{out: render.Value(st.AddressName), notices: append(notices, render.Aliased(st)...)}, err
@@ -388,9 +390,11 @@ func (a *app) storeForget(ctx context.Context, name string, force bool) (reply, 
 	}
 	// Forget reports a name that addresses no store.
 	if st, ok := config.Addressed(name, before); ok && st.Backend == docstore.BackendLocal && !force {
+		forget := vocabulary().StoreForget
+		forget.Flags = []string{"--force"}
 		return reply{}, fault.CodeInputRequired.New(
 			fmt.Sprintf("store %s is on this machine only: its repository is the only copy, and forgetting the store deletes it", st.AddressName),
-			"ask the user whether to delete the store's documents; only then run kb store forget "+st.AddressName+" --force")
+			"ask the user whether to delete the store's documents; only then run "+forget.Expand(gitlock.Literal(st.AddressName)))
 	}
 	forgotten, err := resultOrNone(opened.Forget(ctx, name))
 	if forgotten == nil {

@@ -16,12 +16,9 @@ import (
 // vocabulary is the kb commands that docstore names in the fix of an error. Only
 // a command that exists may be in it.
 func vocabulary() docstore.Vocabulary {
-	command := func(words ...string) gitlock.Template {
-		return gitlock.Template{Words: append([]string{"kb"}, words...)}
-	}
-	forced := func(words ...string) gitlock.Template {
+	flagged := func(flag string, words ...string) gitlock.Template {
 		t := command(words...)
-		t.Flags = []string{"--force"}
+		t.Flags = []string{flag}
 		return t
 	}
 	return docstore.Vocabulary{
@@ -33,13 +30,15 @@ func vocabulary() docstore.Vocabulary {
 		Checkin:         command("checkin"),
 		Discard:         command("discard"),
 		Diff:            command("diff"),
-		LockRelease:     forced("lock", "release"),
+		LockRelease:     flagged("--force", "lock", "release"),
 		MetaGet:         command("meta", "get"),
 		MetaSet:         command("meta", "set"),
 		MetaRemove:      command("meta", "remove"),
-		Order:           command("order"),
+		Order:           flagged("<position>", "order"),
+		OrderLast:       flagged("--last", "order"),
+		OrderAfter:      command("order", "--after"),
 		Move:            command("move"),
-		Delete:          forced("delete"),
+		Delete:          flagged("--force", "delete"),
 		ConfigCheckout:  command("store", "config", "checkout"),
 		StoreInit:       command("store", "init", "--local"),
 		StoreInitHosted: command("store", "init"),
@@ -55,6 +54,16 @@ func vocabulary() docstore.Vocabulary {
 	}
 }
 
+// command is a kb command whose arguments follow words.
+func command(words ...string) gitlock.Template {
+	return gitlock.Template{Words: append([]string{"kb"}, words...)}
+}
+
+// layout is where kb keeps its stores and settings on this machine.
+func (a *app) layout() (docstore.Layout, error) {
+	return docstore.DefaultLayout(a.sys.dirs, "kb")
+}
+
 func configFile(l docstore.Layout) config.File {
 	return config.File{
 		Path: filepath.Join(l.Config, "config.cue"),
@@ -64,7 +73,7 @@ func configFile(l docstore.Layout) config.File {
 
 // openStores returns this machine's stores, and the config they are opened with.
 func (a *app) openStores() (config.Config, stores, error) {
-	layout, err := docstore.DefaultLayout(a.sys.dirs)
+	layout, err := a.layout()
 	if err != nil {
 		return config.Config{}, nil, err
 	}

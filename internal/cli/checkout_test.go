@@ -120,6 +120,8 @@ func TestCreateArguments(t *testing.T) {
 		{"INVALID_ARGUMENT", 2, []string{"title=x"}},
 		{"INVALID_VALUE", 2, []string{"status=bad"}},
 		{"INVALID_VALUE", 2, []string{"tags=a,b"}},
+		{"INVALID_VALUE", 2, []string{"tags= "}},
+		{"INVALID_VALUE", 2, []string{"tags=a", "tags="}},
 		{"NOT_FOUND", 3, []string{"related=acme:nosuch"}},
 		{"UNREGISTERED", 5, []string{"related=" + draft.ID}},
 	} {
@@ -146,7 +148,7 @@ func TestCreateWithBody(t *testing.T) {
 	l := newLibrary(t, "acme")
 	before := l.commits()
 	l.stdin = "# From stdin\n"
-	got := l.run("create", "acme:doc", "--file", "-", "--meta", "status=draft", "--meta", "tags=a", "--meta", "tags=b", "--meta", "summary=-")
+	got := l.run("create", "acme:doc", "--file", "-", "--meta", "status=draft", "--meta", "tags=a", "--meta", "tags= b ", "--meta", "summary=-")
 	if got.stdout != "acme:doc\n" || got.exit != 0 {
 		t.Errorf("create = %+v", got)
 	}
@@ -376,6 +378,8 @@ func TestListedStateOrder(t *testing.T) {
 		notices []string
 	}{
 		"unfinished": {docstore.CheckoutStatus{CheckoutInfo: fresh, Unfinished: true, StaleErr: cause}, "\tid\tunfinished\t1m\t/p\n", []string{"new: "}},
+		"missing":    {docstore.CheckoutStatus{CheckoutInfo: fresh, Missing: true, StaleErr: cause}, "\tid\tmissing\t1m\t/p\n", []string{"new: "}},
+		"both":       {docstore.CheckoutStatus{CheckoutInfo: doc, Missing: true, Stale: true}, "work:doc\tid\tstale\t1m\t/p\n", []string{aliased}},
 		"unknown":    {docstore.CheckoutStatus{CheckoutInfo: fresh, StaleErr: cause}, "\tid\tunknown\t1m\t/p\n", []string{"new: ", "incomplete: "}},
 		"stale":      {docstore.CheckoutStatus{CheckoutInfo: fresh, Stale: true}, "\tid\tstale\t1m\t/p\n", []string{"new: "}},
 		"new":        {docstore.CheckoutStatus{CheckoutInfo: fresh}, "\tid\tnew\t1m\t/p\n", []string{"new: "}},
@@ -389,6 +393,30 @@ func TestListedStateOrder(t *testing.T) {
 			t.Errorf("%s: got %+v, want %q and %d notices", name, got, test.row, len(test.notices))
 		}
 		has(t, got, test.notices...)
+	}
+}
+
+func TestMissingCheckouts(t *testing.T) {
+	t.Parallel()
+	l := newLibrary(t, "acme")
+	l.add("acme:doc", "# Doc\n")
+	doc, fresh := l.checkout("acme:doc"), l.checkoutNew("acme:fresh")
+	cfg := must(l.docs.CheckoutConfig(context.Background(), "acme"))(t)
+	remove := func(path string) {
+		t.Helper()
+		if err := os.RemoveAll(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remove(filepath.Dir(doc.Path))
+	if fix := row(t, l.run("doctor"), "warning", "MISSING_CHECKOUT", "acme:doc"); !strings.Contains(fix, "kb discard ") {
+		t.Errorf("row %q does not say how to discard the checkout", fix)
+	}
+	remove(fresh.Path)
+	remove(cfg.Path)
+	want := "acme:doc\tmissing\n\tmissing\nacme:.config\tmissing\n"
+	if got := l.run("checkout", "--fields", "address,state"); got.stdout != want || got.exit != 0 {
+		t.Errorf("checkout = %+v, want %q", got, want)
 	}
 }
 

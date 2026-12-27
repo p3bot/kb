@@ -206,7 +206,7 @@ a lock whose document does not exist is accepted too.`,
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
 			if !force {
 				return reply{}, fault.CodeInputRequired.New("kb lock release needs --force, since the holder of the lock can then no longer check in",
-					"run kb lock get "+args[0]+" and "+userDecides(args[0]))
+					"run "+command("lock", "get").Expand(gitlock.Literal(args[0]))+" and "+userDecides(args[0]))
 			}
 			return a.lockRelease(ctx, args[0])
 		}),
@@ -217,7 +217,7 @@ a lock whose document does not exist is accepted too.`,
 
 // userDecides leaves the release of a document's lock to the user.
 func userDecides(document string) string {
-	return "report the holder to the user; only the user decides whether to run " + vocabulary().LockRelease.Expand(document)
+	return "report the holder to the user; only the user decides whether to run " + vocabulary().LockRelease.Expand(gitlock.Literal(document))
 }
 
 func (a *app) lockRelease(ctx context.Context, document string) (reply, error) {
@@ -231,7 +231,7 @@ func (a *app) lockRelease(ctx context.Context, document string) (reply, error) {
 	if err != nil {
 		// The release may have landed, and another holder may have the lock since,
 		// so running the command again could end a lock the user did not mean.
-		check := "run kb lock get " + document + "; if it is still locked, " + userDecides(document)
+		check := "run " + command("lock", "get").Expand(gitlock.Literal(document)) + "; if it is still locked, " + userDecides(document)
 		err = withoutResult(err)
 		if fault.Payload(withCode(err)).Transient() {
 			err = withFix(err, check)

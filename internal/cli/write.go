@@ -11,6 +11,7 @@ import (
 	"github.com/p3bot/x/clikit/fault"
 	"github.com/p3bot/x/doc/docaddress"
 	"github.com/p3bot/x/doc/docstore"
+	"github.com/p3bot/x/git/gitlock"
 
 	"github.com/p3bot/kb/internal/render"
 )
@@ -43,7 +44,7 @@ empty value is refused: kb meta unset clears a field.
   kb meta set acme:designs/login summary - < summary.txt`,
 		Args: arguments([]string{"<document>", "<field>", "<value>"}),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
-			values, err := a.values(ctx, args[2:], false, "; to clear the field, run kb meta unset "+args[0]+" "+args[1])
+			values, err := a.values(ctx, args[2:], false, "; to clear the field, run "+command("meta", "unset").Expand(gitlock.Literal(args[0]), gitlock.Literal(args[1])))
 			if err != nil {
 				return reply{}, err
 			}
@@ -79,7 +80,8 @@ func (a *app) newMetaAddCmd() *cobra.Command {
 	return a.newItemsCmd("add", false, "Add items to a list", `Add items to a list or relation field of a document, in one change, and print the
 document's address. An item that the field holds is left as it is. An item of a
 relation is the address, full id, or alias of a document, and is saved as its id.
-An empty item is refused.`, `  kb meta add acme:designs/login tags auth api
+Whitespace around an item of a list is removed. An empty or blank item is
+refused.`, `  kb meta add acme:designs/login tags auth api
   kb meta add acme:designs/login related acme:designs/session`, stores.MetaAdd)
 }
 
@@ -220,7 +222,7 @@ A document that is checked out on this machine cannot be deleted.
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
 			if !force {
 				return reply{}, fault.CodeInputRequired.New("kb delete needs --force, since kb cannot undo a delete",
-					"if the document is to go, run "+vocabulary().Delete.Expand(args[0]))
+					"if the document is to go, run "+vocabulary().Delete.Expand(gitlock.Literal(args[0])))
 			}
 			return a.delete(ctx, args[0])
 		}),

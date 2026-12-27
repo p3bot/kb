@@ -168,7 +168,7 @@ func (m *machine) docstore() *docstore.Stores { return m.docstoreAt(time.Now) }
 func (m *machine) docstoreAt(now func() time.Time) *docstore.Stores {
 	m.t.Helper()
 	sys := m.system(nil, nil)
-	layout, err := docstore.DefaultLayout(sys.dirs)
+	layout, err := newApp(sys).layout()
 	if err != nil {
 		m.t.Fatal(err)
 	}

@@ -186,7 +186,7 @@ type reading struct {
 // openReading opens the stores for a command on documents. With refresh the command's first call
 // syncs every store that it covers.
 func (a *app) openReading(refresh bool) (*reading, error) {
-	layout, err := docstore.DefaultLayout(a.sys.dirs)
+	layout, err := a.layout()
 	if err != nil {
 		return nil, err
 	}

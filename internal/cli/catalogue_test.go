@@ -201,7 +201,7 @@ func TestNamedCommandsExist(t *testing.T) {
 			continue
 		}
 		checked++
-		if _, problems := commandOf(root, template.Expand("<x>")); len(problems) > 0 {
+		if _, problems := commandOf(root, template.Expand(gitlock.Placeholder("<x>"))); len(problems) > 0 {
 			t.Errorf("vocabulary %s: %q", v.Type().Field(i).Name, problems)
 		}
 	}
