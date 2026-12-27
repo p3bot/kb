@@ -104,6 +104,7 @@ func processSystem() system {
 type app struct {
 	sys    system
 	stdout *stickyWriter
+	out    *output.Output
 	log    *slog.Logger
 	debug  bool
 	// started reports that a command's own code ran, so that an error before
@@ -126,7 +127,14 @@ type reply struct {
 }
 
 func newApp(sys system) *app {
-	return &app{sys: sys, stdout: &stickyWriter{w: sys.stdout}, log: slog.New(slog.DiscardHandler)}
+	stdout := &stickyWriter{w: sys.stdout}
+	return &app{
+		sys:    sys,
+		stdout: stdout,
+		// kb writes no ANSI and has no output modes, so it never detects them.
+		out: output.New(stdout, sys.stderr, mode.Modes{}),
+		log: slog.New(slog.DiscardHandler),
+	}
 }
 
 // Execute runs kb with the process's arguments. Every error it returns has been
@@ -150,9 +158,7 @@ func (a *app) execute(ctx context.Context, root *cobra.Command, args []string) e
 		err = fault.CodeInvalidArgument.New(err.Error(), parseFix(cmd, err)).WithCause(err)
 	}
 
-	// kb writes no ANSI and has no output modes, so it never detects them.
-	out := output.New(a.stdout, a.sys.stderr, mode.Modes{})
-	writeErr := out.Data(a.reply.out)
+	writeErr := a.out.Data(a.reply.out)
 	if a.stdout.err != nil {
 		writeErr = a.stdout.err
 	}
@@ -161,10 +167,10 @@ func (a *app) execute(ctx context.Context, root *cobra.Command, args []string) e
 			"check where stdout goes; the command itself may have taken effect").WithCause(writeErr))
 	}
 	for _, n := range a.reply.notices {
-		out.Notice(n.String())
+		a.out.Notice(n.String())
 	}
 	if a.reply.hint != "" {
-		out.Notice(a.reply.hint)
+		a.out.Notice(a.reply.hint)
 	}
 	if err == nil {
 		return nil
@@ -180,7 +186,7 @@ func (a *app) execute(ctx context.Context, root *cobra.Command, args []string) e
 		// a reply that result stays, so that out reports it as not shown.
 		err = fault.WithResult(err, nil)
 	}
-	return out.Err(err)
+	return a.out.Err(err)
 }
 
 // parseFix returns the fix of an error the parser raised for cmd.

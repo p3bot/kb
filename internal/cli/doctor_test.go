@@ -153,3 +153,32 @@ func TestDoctorInterrupted(t *testing.T) {
 	}
 	has(t, got, "INTERRUPTED")
 }
+
+func TestDoctorUndeclaredField(t *testing.T) {
+	t.Parallel()
+	l := newLibrary(t, "acme")
+	target := l.add("acme:target", "# Target\n")
+	l.add("acme:doc", "# Doc\n",
+		docstore.FieldValue{Field: "summary", Value: "old"}, docstore.FieldValue{Field: "tags", Value: "a"},
+		docstore.FieldValue{Field: "tags", Value: "b"}, docstore.FieldValue{Field: "related", Value: target})
+	l.want("", healthy, "doctor")
+
+	path := l.path("store", "config", "checkout", "acme")
+	write(t, path, "name: \"acme\"\nfields: status: {type: \"enum\", values: [\"draft\"]}\n")
+	if got := l.run("checkin", path); got.exit != 0 {
+		t.Fatalf("checkin = %+v", got)
+	}
+
+	got := l.run("doctor")
+	if got.exit != 0 {
+		t.Errorf("doctor = %+v, want warnings alone", got)
+	}
+	for _, field := range []string{"summary", "tags", "related"} {
+		if !strings.Contains(got.stdout, "warning\tUNDECLARED_FIELD\tacme:doc\tthe metadata field "+field+" ") ||
+			!strings.Contains(got.stdout, "\trun kb meta unset acme:doc "+field+"\n") {
+			t.Errorf("doctor = %+v, want a warning for %s with the command that clears it", got, field)
+		}
+		l.commitsOnce("acme:doc", "meta", "unset", "acme:doc", field)
+	}
+	l.want("", healthy, "doctor")
+}

@@ -58,9 +58,10 @@ empty value is refused: kb meta unset clears a field.
 func (a *app) newMetaUnsetCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "unset <document> <field>",
-		Short: "Clear a field that holds one value",
+		Short: "Clear a field that holds one value, or that is no longer declared",
 		Long: `Remove the value of a text or enum field of a document, and print the document's
-address.
+address. A value whose field the store's schema no longer declares is removed too,
+whatever its type.
 
 ` + writeHelp + `
 

@@ -19,7 +19,8 @@ const (
 	rootLong = `kb keeps documents for AI agents in stores, each one a git repository.
 
 Results go to stdout. Notices, one per line as "<token>: <message>", and errors
-go to stderr. kb never prompts.
+go to stderr. kb never prompts. A command that waits for GitHub's rate limit
+prints a rate_limit_wait: notice as the wait starts, then goes on by itself.
 
 Exit codes: 0 success, 1 failure, 2 usage, 3 not found, 4 permission,
 5 conflict, 75 transient (retry can help), 78 configuration, and 128 plus the
@@ -44,7 +45,7 @@ func (a *app) newRoot() *cobra.Command {
 	root.SilenceUsage = true
 	root.CompletionOptions.DisableDefaultCmd = true
 	root.PersistentPreRunE = a.setup
-	root.PersistentFlags().BoolVar(&a.debug, "debug", false, "Write each git run and host request to stderr, with its timing")
+	root.PersistentFlags().BoolVar(&a.debug, "debug", false, "Write each git run and host request to stderr, with its timing, and the HTTP status of a request")
 	root.PersistentFlags().BoolP("version", "v", false, "Print the version")
 	root.SetVersionTemplate("kb version {{.Version}}\n")
 	help := a.newHelpCmd()

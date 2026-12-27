@@ -190,3 +190,13 @@ func TestUndecodedRows(t *testing.T) {
 		has(t, got, "incomplete: the metadata of acme:bad cannot be read")
 	}
 }
+
+func TestListOfAStoreNameAlone(t *testing.T) {
+	t.Parallel()
+	l := newLibrary(t, "acme")
+	got := l.fails("INVALID_ARGUMENT", 2, "list", "foo")
+	_, fix, _ := strings.Cut(got.stderr, "Fix:")
+	if !strings.Contains(fix, "store:path") || strings.Contains(fix, " id") || strings.Contains(fix, "alias") {
+		t.Errorf("fix %q, want one that names only store:path", fix)
+	}
+}

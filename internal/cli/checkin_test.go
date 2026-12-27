@@ -192,10 +192,10 @@ func (l *library) interrupted() (path, id string) {
 	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // As above.
 		l.t.Fatal(err)
 	}
-	if got.exit != 1 || got.stdout != path+"\n" || strings.Contains(got.stderr, "rebased:") {
+	if got.exit != 78 || got.stdout != path+"\n" || strings.Contains(got.stderr, "rebased:") {
 		l.t.Fatalf("checkin = %+v, want one that died in its rebase", got)
 	}
-	has(l.t, got, "Kept: checkout, staged row, lock")
+	has(l.t, got, "AGENT_ROOT_UNWRITABLE", "Kept: checkout, staged row, lock")
 	return path, id
 }
 

@@ -20,7 +20,7 @@ Guidance for AI agents working in this repository. `kb` is the p3bot agent knowl
 | `kb discard <path>` | Drops a checkout and prints the address |
 | `kb diff <path>` | Unified diff of a checkout against its base |
 | `kb attach <path> <file> [--name N]` | Copies a file into a checkout and prints the markdown that links to it |
-| `kb meta set <document> <field> <value>`, `kb meta unset <document> <field>` | Changes a text or enum field and prints the address |
+| `kb meta set <document> <field> <value>`, `kb meta unset <document> <field>` | Changes a text or enum field and prints the address. `unset` also clears a value of any type whose field the schema does not declare |
 | `kb meta add\|remove <document> <field> <value>...` | Changes the items of a list or relation field in one commit and prints the address |
 | `kb order <document> --before D\|--after D\|--first\|--last` | Changes where a document is listed in its directory and prints the address |
 | `kb move <document> <store>:<dir>/<name>` | Renames a document or moves it within its store, and prints the new address |
@@ -94,6 +94,7 @@ Tests never touch the real machine or the network. `internal/cli` tests drive `a
 - Name a document in output with `documentName`: its address, or its id when it has none, as a document never committed has. `meta get` prints the id as that document's `address` too
 - `kb doctor` prints docstore's results unchanged and never re-classifies one. kb adds one check of its own: settings that cannot be loaded, from a `config.cue` that is not valid or a home directory that is not known, are a result, and no store is then checked, since the write probe could reach a store that the settings make read-only here
 - The `kb skill` commands are thin calls into `x/skill`, and return its errors unchanged
+- `rate_limit_wait:` is the one notice printed during a command, by `app.rateLimitWait` as docstore starts the wait, and never in a `reply`: a command that waits a minute in silence looks hung, and an agent may kill it. It is no `--debug` line, so it does not come from the trace
 - A notice is `<token>: <message>`. Tokens are constants in `internal/render`; declare one in the change that first prints it
 
 ## Errors

@@ -2,7 +2,9 @@ package render
 
 import (
 	"fmt"
+	"time"
 
+	"github.com/p3bot/x/clikit/duration"
 	"github.com/p3bot/x/clikit/fault"
 	"github.com/p3bot/x/doc/docstore"
 )
@@ -28,6 +30,7 @@ const (
 	TokenNew             Token = "new"
 	TokenNotInstalled    Token = "not_installed"
 	TokenPublic          Token = "public"
+	TokenRateLimitWait   Token = "rate_limit_wait"
 	TokenRebased         Token = "rebased"
 	TokenReferencedBy    Token = "referenced_by"
 	TokenReindexFailed   Token = "reindex_failed"
@@ -55,6 +58,12 @@ func Noticef(token Token, format string, args ...any) Notice {
 }
 
 func (n Notice) String() string { return string(n.Token) + ": " + n.Message }
+
+// RateLimitWait says that a command waits for the host's rate limit.
+func RateLimitWait(wait time.Duration) Notice {
+	return Noticef(TokenRateLimitWait, "GitHub limited the rate of requests; the command waits %s, then goes on by itself",
+		duration.Format(wait))
+}
 
 // StoreNotices returns the notices of what an operation found of the hosted
 // stores it used.

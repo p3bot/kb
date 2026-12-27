@@ -39,7 +39,7 @@ kb checkin <path>
 kb discard <path>
 
 kb meta set <document> <field> <value>|-                # text and enum fields; - reads stdin
-kb meta unset <document> <field>
+kb meta unset <document> <field>                        # also any value whose field the schema no longer declares
 kb meta add <document> <field> <value>...               # list and relation fields
 kb meta remove <document> <field> <value>...
 kb order <document> --before <document>|--after <document>|--first|--last
@@ -98,6 +98,8 @@ kb skill uninstall [<agent>...] [--local]
 | `READONLY` | Report it to the user, with the path of the checkout this session holds of that document, or of the store's config when the refused command was its checkin. Do not discard that checkout unless the user says to, even when the fix suggests it. A checkin that returned READONLY left unsaved work. A checkout of an existing document or config with nothing changed or staged is ended by `kb checkin <path>`, and that checkin does not return READONLY. Change a store's `readonly` setting or its policy only when the user asks |
 | `REPO_REPLACED`, `replaced:` | Stop. Report the store and both repository ids. Register only an address the user gives |
 | `resolved:` with another address than a saved one | The saved address no longer names that document. Tell the user; the text may not be the one meant |
+| `rate_limit_wait:` | The command waits for GitHub's rate limit, then goes on by itself. Let it finish; do not kill it or run it again |
+| A write with no output for a couple of minutes | Many agents write to that store at once, and kb tries the write again up to 16 times while others land first. Leave it to finish |
 | `aliased:` | The address works on this machine only. Never save it |
 
 | Exit | Meaning | Action |

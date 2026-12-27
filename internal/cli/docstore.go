@@ -11,6 +11,7 @@ import (
 	"github.com/p3bot/x/git/gitlock"
 
 	"github.com/p3bot/kb/internal/config"
+	"github.com/p3bot/kb/internal/render"
 )
 
 // vocabulary is the kb commands that docstore names in the fix of an error. Only
@@ -33,6 +34,7 @@ func vocabulary() docstore.Vocabulary {
 		LockRelease:     flagged("--force", "lock", "release"),
 		MetaGet:         command("meta", "get"),
 		MetaSet:         command("meta", "set"),
+		MetaUnset:       command("meta", "unset"),
 		MetaRemove:      command("meta", "remove"),
 		Order:           flagged("<position>", "order"),
 		OrderLast:       flagged("--last", "order"),
@@ -107,14 +109,21 @@ func (a *app) open(l docstore.Layout, settings docstore.Settings) (stores, error
 		a.log.Debug("the host name is unknown", "error", err)
 	}
 	return a.sys.openStores(docstore.Options{
-		Layout:   l,
-		Settings: settings,
-		Git:      a.sys.host.GitEnv(),
-		GitHost:  a.sys.host,
-		Trace:    a.trace(),
-		Host:     host,
-		PID:      a.sys.pid,
+		Layout:        l,
+		Settings:      settings,
+		Git:           a.sys.host.GitEnv(),
+		GitHost:       a.sys.host,
+		Trace:         a.trace(),
+		RateLimitWait: a.rateLimitWait,
+		Host:          host,
+		PID:           a.sys.pid,
 	})
+}
+
+// rateLimitWait prints the notice of a wait as it starts, not with the reply, so
+// that a command that waits does not look hung.
+func (a *app) rateLimitWait(w githost.RateLimitWait) {
+	a.out.Notice(render.RateLimitWait(w.Duration).String())
 }
 
 // trace returns the hook that logs every git run and host request, lock writes
@@ -125,6 +134,9 @@ func (a *app) trace() githost.Trace {
 	}
 	return func(e githost.Event) {
 		attrs := []any{slog.Duration("duration", e.Duration)}
+		if e.Status != 0 {
+			attrs = append(attrs, slog.Int("status", e.Status))
+		}
 		if e.Git != nil {
 			attrs = append(attrs,
 				slog.String("args", strings.Join(e.Git.Args, " ")),

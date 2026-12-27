@@ -483,3 +483,21 @@ func TestCorrectAnInvalidConfig(t *testing.T) {
 	removeFile(l.machine, l.dirs["acme"], docformat.ConfigFile)
 	l.fails("STORE_CONFIG_MISSING", 78, "create", "acme:x")
 }
+
+func TestAgentRootUnwritable(t *testing.T) {
+	t.Parallel()
+	if os.Getuid() == 0 {
+		t.Skip("needs a directory mode that stops a write")
+	}
+	l := newLibrary(t, "acme")
+	l.add("acme:doc", "# Doc\n")
+	root := filepath.Join(l.home, ".agents")
+	if err := os.RemoveAll(root); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(root, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	has(t, l.fails("AGENT_ROOT_UNWRITABLE", 78, "checkout", "acme:doc"), "cannot write files under "+root+",", "ask the user to create "+root)
+	has(t, l.fails("AGENT_ROOT_UNWRITABLE", 78, "create", "acme:new"), root)
+}
