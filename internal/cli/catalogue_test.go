@@ -69,6 +69,13 @@ func walk(cmd *cobra.Command, visit func(*cobra.Command)) {
 	}
 }
 
+// needsLine reports whether the catalogue must have a line for cmd. The skill
+// commands manage the skill itself, which its reader already has.
+func needsLine(cmd *cobra.Command) bool {
+	_, only := cmd.Annotations[helpOnly]
+	return !only && cmd.Name() != "help" && !strings.HasPrefix(cmd.CommandPath()+" ", "kb skill ")
+}
+
 // drift returns how the lines of a catalogue differ from the tree under root.
 func drift(root *cobra.Command, catalogue []string) []string {
 	var problems []string
@@ -85,7 +92,7 @@ func drift(root *cobra.Command, catalogue []string) []string {
 	walk(root, func(cmd *cobra.Command) {
 		flags, covered := named[cmd]
 		if !covered {
-			if _, only := cmd.Annotations[helpOnly]; !only && cmd.Name() != "help" {
+			if needsLine(cmd) {
 				problems = append(problems, "no line for "+cmd.CommandPath())
 			}
 			return
@@ -120,7 +127,7 @@ func TestDrift(t *testing.T) {
 	t.Parallel()
 	root, good := tree(t), catalogue(t)
 	walk(root, func(cmd *cobra.Command) {
-		if _, only := cmd.Annotations[helpOnly]; only || cmd.Name() == "help" {
+		if !needsLine(cmd) {
 			return
 		}
 		without := slices.DeleteFunc(slices.Clone(good), func(line string) bool {

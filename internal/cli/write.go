@@ -185,6 +185,8 @@ func (a *app) newMoveCmd() *cobra.Command {
 address. Its id, attachments, and metadata go with it. In another directory it is
 listed last, and kb order places it.
 
+The old address no longer names the document. Its id does, wherever it moves.
+
 A document that is checked out on this machine cannot be moved.
 
 ` + exactHelp,

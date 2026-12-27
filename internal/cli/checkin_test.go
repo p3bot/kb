@@ -301,7 +301,9 @@ func TestReadOnlyCheckin(t *testing.T) {
 	path, idle := l.path("checkout", "acme:edited"), l.path("checkout", "acme:idle")
 	write(t, path, "mine")
 	l.setPolicy("readonly")
-	has(t, l.refused(path, "READONLY", 4), "kb discard <path>")
+	refused := l.refused(path, "READONLY", 4)
+	has(t, refused, "keep any checkout")
+	hasNot(t, refused, "kb discard")
 	l.fails("READONLY", 4, "create", "acme:x")
 	if got := l.run("checkin", idle); got.stdout != "acme:idle\n" || got.exit != 0 {
 		t.Errorf("an unchanged checkin = %+v", got)

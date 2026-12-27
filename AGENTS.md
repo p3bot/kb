@@ -46,7 +46,7 @@ Guidance for AI agents working in this repository. `kb` is the p3bot agent knowl
 
 The four document reads take `--refresh`. `list` and `search` take `--limit`, `--next`, and `--fields`.
 
-Add a command in the change that builds it, never a stub, with its line in `internal/cli/SKILL.md` and two or three examples in its help. Command names, flags, exit codes, error codes, notice tokens, and text fields are a contract once released: additions are minor, removals and renames major.
+Add a command in the change that builds it, never a stub, with its line in `internal/cli/SKILL.md`, unless Skill and help below exempts it, and two or three examples in its help. Command names, flags, exit codes, error codes, notice tokens, and text fields are a contract once released: additions are minor, removals and renames major.
 
 ## Layout
 
@@ -110,8 +110,8 @@ Tests never touch the real machine or the network. `internal/cli` tests drive `a
 ## Skill and help
 
 - `internal/cli/SKILL.md` is the skill, written with `start get contexts:skill/writing`. `catalogue_test.go` fails when its Commands block and the tree differ, and when it, the README, the docstore vocabulary, or an example names a command or flag that does not exist
-- The skill holds no deferred command and no pinned address. Its exit code section names no error code but `LOCKED` and `FENCED`
-- A command that only holds others comes from `group`, which marks it with the `helpOnly` annotation, so the skill needs no line for it
+- The skill holds no deferred command and no pinned address. It does not repeat what a notice or a fix says when it is printed, and covers only what kb leaves unsaid or a fix that can mislead. Improve the printed text before adding a line here
+- A command that only holds others comes from `group`, which marks it with the `helpOnly` annotation, so the skill needs no line for it. Nor does it need one for the `kb skill` commands, which manage the skill its reader already has
 
 ## Config
 

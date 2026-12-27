@@ -475,7 +475,7 @@ func TestLockedWrites(t *testing.T) {
 	l.add("acme:other", "# Other\n")
 	l.hold("acme", id, checkoutLock)
 	for _, args := range []string{"meta set acme:doc status draft", "order acme:doc --last", "move acme:doc acme:new", "delete acme:doc --force", "checkout acme:doc"} {
-		has(t, l.refuses("LOCKED", 5, strings.Fields(args)...), "Holder:  Bob", "Host:    laptop", "eport the holder to the user; only the user decides whether to run kb lock release acme:doc --force\n")
+		has(t, l.refuses("LOCKED", 5, strings.Fields(args)...), "Holder:  Bob", "Host:    laptop", "eport the holder to the user, and do not wait or retry; only the user decides whether to run kb lock release acme:doc --force\n")
 	}
 	// A command lock past its limit is taken over.
 	l.hold("acme", id, commandLock)
