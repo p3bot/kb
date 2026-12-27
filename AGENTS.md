@@ -34,7 +34,7 @@ Guidance for AI agents working in this repository. `kb` is the p3bot agent knowl
 | `kb store alias <store> <alias>`, `kb store alias <store> --clear` | Changes the alias and prints the name that now addresses the store |
 | `kb store forget <store> [--force]` | Removes a store from this machine and prints its name. A local store needs `--force` |
 | `kb store config get <store>` | The store's `config.cue` at the head, valid or not |
-| `kb sync [<store>...]`, `kb reindex` | Tries every store, prints a row for each synced or failed, or the name of each rebuilt |
+| `kb sync [<store>...]`, `kb reindex` | Tries every store, or for `sync` those named. `sync` prints a row for each, ok or failed, as TSV; `reindex` the name of each rebuilt |
 | `kb doctor` | The problems found as TSV, errors first. Exit 1 when one is an error, 0 for warnings alone, and `healthy:` when there are none |
 | `kb config get [<key>]` | The saved value, or an empty line when none is saved; with no key, the config file as it is |
 | `kb config set <key> <value>` | Saves a setting and prints its new value |
@@ -56,7 +56,7 @@ Add a command in the change that builds it, never a stub, with its line in `inte
 | `internal/cli` | The Cobra tree, the error boundary (`app.execute`), docstore construction, tracing, and the embedded `SKILL.md`. One app and tree for each run, and no package-level flag state |
 | `internal/config` | `config.cue`: keys, decoding, comment-preserving edits, the key a per-store setting is saved under, the saved settings a change of alias or a forget affects, and the mapping to `docstore.Settings` |
 | `internal/render` | The text contract: field selection, label-value pairs, single values, times, page hints, and notices |
-| `docs/` | Research on ref locking, with harnesses that are their own Go modules |
+| `docs/` | Research on ref locking, lease clocks, rate limits, tokens, and commit ids, with harnesses that call live hosts. Each is its own Go module, so the checks below skip it |
 
 ## Checks
 
@@ -76,10 +76,10 @@ Tests never touch the real machine or the network. `internal/cli` tests drive `a
 
 ## Output
 
-- stdout carries only the data asked for; notices, page hints, errors, and `--debug` go to stderr. kb writes no ANSI, never prompts, and has no `--json`, `--quiet`, `--verbose`, `--color`, `--no-input`, `--config`, or `--dry-run`. `kb diff` previews a checkin, and a destructive command requires `--force`, so nothing needs a dry run
+- stdout carries only the data asked for; notices, page hints, errors, and `--debug` (or `KB_DEBUG=1`) go to stderr. kb writes no ANSI, never prompts, and has no `--json`, `--quiet`, `--verbose`, `--color`, `--no-input`, `--config`, or `--dry-run`. `kb diff` previews a checkin, and a destructive command requires `--force`, so nothing needs a dry run
 - A command returns a `reply` (stdout, notices, hint) and an error. The boundary prints the reply, then the notices, then the error block, so a command that failed after it took effect returns both
 - docstore can carry a result on an error with `fault.WithResult`. The command reads it with `resultOf`, which wraps `fault.Result`, and puts it in its `reply`, notices included. When a command returns no reply, the error block has a `Result:` line saying the result could not be shown, which is a bug in that command
-- A listing is an `output.Table` whose selection comes from `render.Fields`, which makes it headerless TSV. Label-value output is `render.Pairs`. Both print a tab, CR, or LF in a value as a space, and any other control character as a visible escape. Join a list with commas before it is rendered. Print times with `render.Time` and durations with `duration.Format`
+- A listing is an `output.Table` whose selection comes from `render.Fields`, which makes it headerless TSV. Label-value output is `render.Pairs`, and one value, such as an address or a path, is `render.Value`. All three print a tab, CR, or LF in a value as a space, and any other control character as a visible escape. Content that must be exact is `render.Raw`, or `render.Lines` for the values of a field. Join a list with commas before it is rendered. Print times with `render.Time` and durations with `duration.Format`
 - Print a store by its `AddressName`. When that is its alias, an address printed with it is not portable, so add `render.Aliased` for the stores of the addresses printed. `kb store list` and `kb store get` are the exception: they print the real name and the alias as separate fields and no document address, so they take no `aliased:` notice. Nor does `kb store forget`, since the alias is gone: its `removed:` notice gives the real name
 - Print what docstore found of its hosts with `render.StoreNotices`, on success and on failure
 - A document read gathers the notices of its docstore calls in a `reading` and ends with `reading.finish`, on success and on failure. It prints each store's notices once, adds `render.Aliased` for the stores in `reading.named`, and applies `--refresh`. A store counts only when it can affect what is printed: `reading.dependOnly` drops the failures of the others. Only the first call of a command syncs a store: read it again through `reading.settled`, as `reading.schema` does
@@ -101,7 +101,7 @@ Tests never touch the real machine or the network. `internal/cli` tests drive `a
 
 - Return x's coded errors unchanged. Never declare a code that docstore, gitlock, gitcli, or githost owns; build an error of kb's own from the canonical codes of `clikit/fault`, with a message and a fix that names the next action
 - An uncoded error is `INVALID_ARGUMENT` when it comes before the command's own code runs, since only the parser can have raised it, and `UNKNOWN` after
-- Give a command its positionals with `arguments`, where a last one ending in `...` takes any number, and a required flag with Cobra's `MarkFlagRequired`. A command that needs `--force` checks its value itself, before it opens the stores, since `--force=false` counts as set. A missing one is `INPUT_REQUIRED`. `setup` refuses any flag given an empty value, so a command never sees one
+- Give a command its positionals with `arguments`, where a last one ending in `...` takes any number, and a required flag with Cobra's `MarkFlagRequired`. A command that needs `--force` checks its value itself, before it opens the stores, since `--force=false` counts as set. `kb store forget` checks after it opens them, since only a local store needs the flag. A missing one is `INPUT_REQUIRED`. `setup` refuses any flag given an empty value, so a command never sees one
 - `vocabulary` in `internal/cli/docstore.go` holds the commands docstore names in its fixes. Set a template in the change that adds its command, and not before. kb's own text names a command through it too, or through `command` when docstore names no such command. Give `Expand` what the user or a store supplied as a `gitlock.Literal`, which quotes it for a shell, and only fixed text such as `<path>` as a `gitlock.Placeholder`
 - A command that tries several stores prints one `<verb>_failed:` line for each that failed, with its code, reason, and fix, and returns `fault.Rollup`'s error. kb adds no roll-up rule
 - Under `--refresh` a store served stale is a failure, whose error replaces the result, `NOT_FOUND`, `AMBIGUOUS`, and a refused field name, since only a fresh read settles those. Any other error stands. Wrap `errNoField` in a refusal that a stale schema could cause
