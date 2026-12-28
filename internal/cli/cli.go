@@ -118,9 +118,9 @@ type app struct {
 type reply struct {
 	// out goes to stdout. Nil prints nothing.
 	out output.TextRenderer
-	// notices follow on stderr, then hint when it is not empty.
+	// notices follow on stderr, then each of hints that is not empty.
 	notices []render.Notice
-	hint    string
+	hints   []string
 	// interrupted, when not empty, is the fix of an error that an interrupt
 	// caused. It is for a command that knows what it left behind.
 	interrupted string
@@ -169,8 +169,10 @@ func (a *app) execute(ctx context.Context, root *cobra.Command, args []string) e
 	for _, n := range a.reply.notices {
 		a.out.Notice(n.String())
 	}
-	if a.reply.hint != "" {
-		a.out.Notice(a.reply.hint)
+	for _, hint := range a.reply.hints {
+		if hint != "" {
+			a.out.Notice(hint)
+		}
 	}
 	if err == nil {
 		return nil

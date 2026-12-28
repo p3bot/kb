@@ -31,10 +31,11 @@ func newAuthor(t *testing.T, settings string) *machine {
 // initScratch creates the local store scratch and returns the repository its notice names.
 func (m *machine) initScratch() string {
 	m.t.Helper()
-	got := m.run("store", "init", "--local", "scratch")
-	path, ok := strings.CutPrefix(strings.TrimSuffix(got.stderr, "\n"), "created: ")
-	if !ok || got.exit != 0 || got.stdout != "scratch\n" || !filepath.IsAbs(path) {
-		m.t.Fatalf("store init --local scratch = %+v", got)
+	got := m.run("store", "init", "scratch", "--local")
+	path, hinted := strings.CutSuffix(got.stderr, "\nFor its details, run kb store get scratch\n")
+	path, ok := strings.CutPrefix(path, "created: store scratch at ")
+	if !ok || !hinted || got.exit != 0 || got.stdout != "scratch\n" || !filepath.IsAbs(path) {
+		m.t.Fatalf("store init scratch --local = %+v", got)
 	}
 	if _, err := os.Stat(path); err != nil {
 		m.t.Fatal(err)
@@ -81,13 +82,13 @@ func TestLocalStoreLifecycle(t *testing.T) {
 	m.want("name\tscratch\nalias\t\nbackend\tlocal\nrepo\t\ndriver\t\ndefault policy\texclusive\noverrides\t\n"+
 		"read-only on this machine\tfalse\nsync TTL\t5m\nlast sync\t\n", "", "store", "get", "scratch")
 
-	hasNot(t, m.fails("CONFLICT", 5, "store", "init", "--local", "scratch"), "alias")
+	hasNot(t, m.fails("CONFLICT", 5, "store", "init", "scratch", "--local"), "alias")
 	has(t, m.fails("INPUT_REQUIRED", 2, "store", "forget", "scratch"), "only copy", "deletes", "--force")
 	if _, err := os.Stat(path); err != nil {
 		t.Fatal(err)
 	}
 	got = m.run("store", "forget", "scratch", "--force")
-	has(t, got, "removed: ", path, "was deleted", "only copy")
+	has(t, got, "removed: store scratch from this machine\nremoved: the only copy of its documents, at "+path+"\n")
 	if got.stdout != "scratch\n" || got.exit != 0 {
 		t.Errorf("forget = %+v", got)
 	}
@@ -101,14 +102,15 @@ func TestStoreUsage(t *testing.T) {
 	t.Parallel()
 	m := newAuthor(t, "")
 	for _, args := range [][]string{
-		{"init", "--local", "a", "--alias", "b"}, {"init", "--local", "a", "--name", "b"},
-		{"register", "gitlab.com/o/r"}, {"init", "gitlab.com/o/r"}, {"alias", "a", "b", "--clear"},
+		{"init", "a", "--local", "--alias", "b"}, {"init", "a", "github.com/o/r", "--local"}, {"init", "a", "github.com/o/r", "b"},
+		{"init", "", "github.com/o/r"}, {"init", "", "--local"}, {"init", "github.com/o/r", "a"},
+		{"register", "gitlab.com/o/r"}, {"init", "a", "gitlab.com/o/r"}, {"alias", "a", "b", "--clear"},
 		{"rename", "a", "b"}, {"tag"}, {"remote"},
 	} {
 		m.fails("INVALID_ARGUMENT", 2, append([]string{"store"}, args...)...)
 	}
 	has(t, m.fails("INVALID_ARGUMENT", 2, "store", "register", "https://gitlab.com/o/r.git"), "not supported yet")
-	for _, args := range [][]string{{"init"}, {"init", "--local"}, {"register"}, {"alias", "a"}, {"alias", "--clear"}, {"get"}, {"forget"}, {"config", "get"}, {"config", "checkout"}} {
+	for _, args := range [][]string{{"init"}, {"init", "--local"}, {"init", "a"}, {"init", "github.com/o/r"}, {"register"}, {"alias", "a"}, {"alias", "--clear"}, {"get"}, {"forget"}, {"config", "get"}, {"config", "checkout"}} {
 		m.fails("INPUT_REQUIRED", 2, append([]string{"store"}, args...)...)
 	}
 	for _, args := range [][]string{{"get", "a"}, {"forget", "a"}, {"alias", "a", "b"}, {"config", "get", "a"}, {"config", "checkout", "a"}} {
@@ -125,10 +127,8 @@ func TestEmptyFlags(t *testing.T) {
 		flag string
 		args []string
 	}{
-		{"--name", []string{"init", "--local", "a", "--name", ""}},
-		{"--alias", []string{"init", "--local", "a", "--alias="}},
-		{"--name", []string{"init", "github.com/acme/kb", "--name", ""}},
-		{"--alias", []string{"init", "github.com/acme/kb", "--alias", ""}},
+		{"--alias", []string{"init", "a", "--local", "--alias="}},
+		{"--alias", []string{"init", "acme", "github.com/acme/kb", "--alias", ""}},
 		{"--alias", []string{"register", "github.com/acme/kb", "--alias", ""}},
 		{"--fields", []string{"list", "--fields", ""}},
 	} {
@@ -166,13 +166,13 @@ func TestAlias(t *testing.T) {
 	has(t, got, "alias: work was replaced by job\n", "aliased: job ")
 }
 
-const kept = "is in force for no store, and is kept"
+const kept = "is still saved\n"
 
 func TestForgetKeepsSettings(t *testing.T) {
 	t.Parallel()
 	m := newAuthor(t, "stores: scratch: \"sync-ttl\": \"1h\"\n")
 	m.initScratch()
-	has(t, m.run("store", "forget", "scratch", "--force"), "settings: ", "stores.scratch.sync-ttl "+kept)
+	has(t, m.run("store", "forget", "scratch", "--force"), "settings: stores.scratch.sync-ttl "+kept)
 	m.initScratch()
 	if got := m.run("store", "get", "scratch"); !strings.Contains(got.stdout, "sync TTL\t1h\n") {
 		t.Errorf("store get = %+v, want the saved sync-ttl", got)
@@ -187,12 +187,12 @@ func TestForgetSettingsOfSharedName(t *testing.T) {
 	m.store("work")
 	m.writeConfig(saved)
 	forgotten := m.run("store", "forget", "work", "--force")
-	has(t, forgotten, "removed: store work (named acme) is no longer registered")
+	has(t, forgotten, "removed: store work (named acme) from this machine\n")
 	hasNot(t, forgotten, "settings:", "aliased:")
 
 	m.store("work")
 	got := m.run("store", "forget", "acme", "--force")
-	has(t, got, "stores.acme.readonly is now in force for store acme (alias work)\n")
+	has(t, got, "settings: stores.acme.readonly now applies to store acme (alias work)\n")
 	if m.config() != saved {
 		t.Errorf("config = %q, want it unchanged", m.config())
 	}
@@ -203,7 +203,7 @@ func TestForgetListsOverriddenSettings(t *testing.T) {
 	m := newMachine(t)
 	m.store("pb")
 	m.writeConfig("stores: acme: readonly: true\nstores: pb: readonly: true\n")
-	has(t, m.run("store", "forget", "pb", "--force"), "stores.pb.readonly "+kept, "stores.acme.readonly "+kept)
+	has(t, m.run("store", "forget", "pb", "--force"), "settings: stores.pb.readonly "+kept, "settings: stores.acme.readonly "+kept)
 }
 
 func TestAliasSettings(t *testing.T) {
@@ -213,7 +213,7 @@ func TestAliasSettings(t *testing.T) {
 	m.store("work")
 	m.writeConfig("stores: acme: {readonly: true, author: email: \"a@example.com\"}\nstores: work: author: email: \"w@example.com\"\n")
 	got := m.run("store", "alias", "acme", "main")
-	has(t, got, "settings: no saved setting was changed; stores.acme.readonly is now in force for stores ", "main", "work")
+	has(t, got, "settings: stores.acme.readonly now applies to stores ", "main", "work")
 	hasNot(t, got, "author.email")
 	if strings.Count(got.stderr, "settings:") != 1 {
 		t.Errorf("stderr %q does not hold one settings notice", got.stderr)
@@ -221,7 +221,7 @@ func TestAliasSettings(t *testing.T) {
 
 	// A key under the alias given up is listed, as is one the new alias brings in.
 	m.writeConfig("stores: main: \"sync-ttl\": \"1h\"\nstores: next: \"sync-ttl\": \"2h\"\n")
-	has(t, m.run("store", "alias", "main", "next"), "stores.main.sync-ttl "+kept, "stores.next.sync-ttl is now in force for store next")
+	has(t, m.run("store", "alias", "main", "next"), "stores.main.sync-ttl "+kept, "settings: stores.next.sync-ttl now applies to store next\n")
 }
 
 // gitIn returns a function that runs git in dir and returns what it prints.
@@ -463,8 +463,8 @@ func TestHostedArguments(t *testing.T) {
 		args []string
 		want any
 	}{
-		{[]string{"init", repo}, docstore.NewHostedStore{Repo: repo, Schema: starterSchema()}},
-		{[]string{"init", repo, "--name", "docs", "--alias", "pb"}, docstore.NewHostedStore{Repo: repo, Name: "docs", Alias: "pb", Schema: starterSchema()}},
+		{[]string{"init", "docs", repo}, docstore.NewHostedStore{Repo: repo, Name: "docs", Schema: starterSchema()}},
+		{[]string{"init", "docs", repo, "--alias", "pb"}, docstore.NewHostedStore{Repo: repo, Name: "docs", Alias: "pb", Schema: starterSchema()}},
 		{[]string{"register", repo}, registration{address: repo}},
 		{[]string{"register", repo, "--alias", "pb"}, registration{address: repo, alias: "pb"}},
 	} {
@@ -513,26 +513,39 @@ func TestAffectedSettingsUnknown(t *testing.T) {
 func TestHostedInit(t *testing.T) {
 	t.Parallel()
 	made := docstore.CreatedStore{Store: hostedStore("acme"), Path: "/data/acme", Commit: "0123abcd", Visibility: githost.VisibilityPrivate}
-	const created = "created: /data/acme is the clone of github.com/acme/kb, where commit 0123abcd added config.cue\n"
-	withStub(t, stub{created: made}).want("acme\n", created, "store", "init", "github.com/acme/kb")
+	const created = "created: store acme in github.com/acme/kb commit 0123abcd\n"
+	const details = "For its details, run kb store get acme\n"
+	withStub(t, stub{created: made}).want("acme\n", created+details, "store", "init", "acme", "github.com/acme/kb")
 
 	made.Visibility = githost.VisibilityPublic
-	got := withStub(t, stub{created: made}).run("store", "init", "github.com/acme/kb")
-	has(t, got, created, "public: ", "holder's host", "the document being edited",
-		"run kb store config checkout acme, set policy: default: \"optimistic\" in the copy, and check it in\n")
+	const public = "public: anyone can see the author name and email on saves and locks, and the host and document on locks\n"
+	const hint = "To take no locks, see kb store init --help\n"
+	withStub(t, stub{created: made}).want("acme\n", created+public+hint+details, "store", "init", "acme", "github.com/acme/kb")
+	if help := newMachine(t).run("store", "init", "--help"); !strings.Contains(help.stdout, `policy: default: "optimistic"`) {
+		t.Errorf("the help that the hint names does not say how to take no locks: %+v", help)
+	}
 
 	// An init that failed after it took effect still says what it made.
 	err := fault.WithResult(errors.New("disk full"), made)
-	got = withStub(t, stub{created: made, err: err}).run("store", "init", "github.com/acme/kb")
-	has(t, got, created, "Error: disk full")
-	hasNot(t, got, "Result:")
+	got := withStub(t, stub{created: made, err: err}).run("store", "init", "acme", "github.com/acme/kb")
+	has(t, got, created+public+hint, "Error: disk full")
+	hasNot(t, got, "Result:", details)
 	if got.stdout != "acme\n" || got.exit != 1 {
 		t.Errorf("got %+v", got)
 	}
 	// One that failed before does not.
-	if got := withStub(t, stub{err: errors.New("offline")}).run("store", "init", "github.com/acme/kb"); got.stdout != "" || strings.Contains(got.stderr, "created:") {
+	if got := withStub(t, stub{err: errors.New("offline")}).run("store", "init", "acme", "github.com/acme/kb"); got.stdout != "" || strings.Contains(got.stderr, "created:") {
 		t.Errorf("got %+v", got)
 	}
+}
+
+// The clash is refused before the host is asked, so this runs the real docstore.
+func TestHostedInitNameTaken(t *testing.T) {
+	t.Parallel()
+	m := newAuthor(t, "")
+	m.store("")
+	got := m.fails("CONFLICT", 5, "store", "init", "acme", "github.com/acme/kb")
+	has(t, got, "run kb store init acme github.com/acme/kb --alias <alias>\n")
 }
 
 func TestRegister(t *testing.T) {
@@ -543,22 +556,35 @@ func TestRegister(t *testing.T) {
 	st.Alias = "pb"
 	was := docstore.Repo{Host: "github.com", Owner: "old", Name: "kb", ID: "1"}
 	m := withStub(t, stub{registered: docstore.RegisteredStore{Store: st, Existing: true, Notices: []docstore.Notice{{Store: st, MovedFrom: was}}}})
-	m.want("acme\n", "existing: github.com/acme/kb was already registered as store acme; its alias is still pb, which kb store alias acme <alias> changes\n"+
-		"moved: store acme moved from github.com/old/kb to github.com/acme/kb; its document addresses are unchanged\n",
+	m.want("acme\n", "existing: store acme, alias pb\n"+
+		"moved: store acme moved from github.com/old/kb to github.com/acme/kb; its document addresses are unchanged\n"+
+		"To change the alias, run kb store alias acme <alias>\n",
 		"store", "register", "github.com/acme/kb", "--alias", "other")
+
+	st.Alias = ""
+	again := docstore.RegisteredStore{Store: st, Existing: true}
+	withStub(t, stub{registered: again}).want("acme\n", "existing: store acme\nTo give it an alias, run kb store alias acme <alias>\n",
+		"store", "register", "github.com/acme/kb")
+	failed := withStub(t, stub{registered: again, err: fault.WithResult(errors.New("busy"), again)}).run("store", "register", "github.com/acme/kb")
+	has(t, failed, "existing: store acme\n", "Error: busy")
+	hasNot(t, failed, "To give it an alias")
 }
 
 func TestForgetHosted(t *testing.T) {
 	t.Parallel()
 	st := hostedStore("acme")
 	s := stub{forgotten: docstore.ForgottenStore{Store: st, Path: "/data/acme"}, listed: []docstore.StoreStatus{{Store: st}}}
-	got := withStub(t, s).run("store", "forget", "acme")
-	has(t, got, "removed: ", "/data/acme, was deleted", "github.com/acme/kb on the host is unchanged")
+	const gone = "removed: store acme from this machine\n"
+	withStub(t, s).want("acme\n", gone+"To add it again, run kb store register github.com/acme/kb\n", "store", "forget", "acme")
+
+	aliased := s
+	aliased.forgotten.Store.Alias = "pb"
+	has(t, withStub(t, aliased).run("store", "forget", "acme"), "run kb store register github.com/acme/kb --alias pb\n")
 
 	s.err = fault.WithResult(errors.New("busy"), s.forgotten)
-	got = withStub(t, s).run("store", "forget", "acme")
-	has(t, got, "files may remain at /data/acme", "Error: busy")
-	hasNot(t, got, "was deleted", "Result:")
+	got := withStub(t, s).run("store", "forget", "acme")
+	has(t, got, gone+"Files may remain at /data/acme\n", "Error: busy")
+	hasNot(t, got, "To add it again", "Result:")
 	if got.stdout != "acme\n" || got.exit != 1 {
 		t.Errorf("got %+v", got)
 	}
@@ -566,7 +592,8 @@ func TestForgetHosted(t *testing.T) {
 	local := docstore.Store{Key: "k", Name: "scratch", AddressName: "scratch", Backend: docstore.BackendLocal}
 	f := docstore.ForgottenStore{Store: local, Path: "/data/scratch", OnlyCopy: true}
 	got = withStub(t, stub{forgotten: f, err: fault.WithResult(errors.New("busy"), f)}).run("store", "forget", "scratch", "--force")
-	has(t, got, "files may remain at /data/scratch, and may be the only copy")
+	has(t, got, "removed: store scratch from this machine\nFiles may remain at /data/scratch, and may be the only copy\n")
+	hasNot(t, got, "the only copy of its documents")
 }
 
 func TestStoreGetReplaced(t *testing.T) {
@@ -684,7 +711,7 @@ func TestAliasedNotice(t *testing.T) {
 		synced: []docstore.SyncOutcome{{Store: st}}, reindexed: []docstore.ReindexOutcome{{Store: st}},
 	})
 	for _, args := range [][]string{
-		{"store", "init", "github.com/acme/kb", "--alias", "work"}, {"store", "register", "github.com/acme/kb", "--alias", "work"},
+		{"store", "init", "acme", "github.com/acme/kb", "--alias", "work"}, {"store", "register", "github.com/acme/kb", "--alias", "work"},
 		{"sync"}, {"reindex"},
 	} {
 		has(t, m.run(args...), "aliased: work is this machine's alias for store acme (github.com/acme/kb)")

@@ -189,7 +189,7 @@ func (r *reading) listing(ctx context.Context, page docstore.Page[docstore.Entry
 	return r.finish(ctx, reply{
 		out:     output.NewTable(selected, page.Items, listedFields),
 		notices: notices,
-		hint:    render.PageHint(page.Offset, len(page.Items), page.Total, page.Next),
+		hints:   []string{render.PageHint(page.Offset, len(page.Items), page.Total, page.Next)},
 	}, nil, cover)
 }
 

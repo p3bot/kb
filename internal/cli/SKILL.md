@@ -10,7 +10,7 @@ description: >-
 
 # Documents in the agent knowledge base
 
-- stdout is only the data asked for: text, a path, an address, or TSV with no header. stderr has `<token>: <message>` notices and the error block, whose `Fix:` is the next action. Read both
+- stdout is only the data asked for: text, a path, an address, or TSV with no header. stderr has `<token>: <message>` notices, hints, and the error block, whose `Fix:` is the next action. Read both
 - Name a document by its address, such as `acme:designs/login`, or its full id. Only `get`, `meta get`, `lock get`, and `checkout` also take a unique fragment of the path
 - A move changes a document's address and never its id. In a reference kept outside the store, such as a ticket, save the id, which `kb meta get <document> id` prints
 - If `resolved:` shows another address than a saved one, the saved address no longer names that document. Tell the user; the text may not be the one meant
@@ -47,8 +47,8 @@ kb lock get <document>
 kb lock release <document> --force # only when the user asks
 
 kb store register <repo> [--alias <alias>]
-kb store init --local <name>
-kb store init <repo> [--name <name>] [--alias <alias>] # pushes a commit; only when the user asks
+kb store init <name> --local
+kb store init <name> <repo> [--alias <alias>] # pushes a commit; only when the user asks
 kb store alias <store> <alias>|--clear
 kb store forget <store> [--force] # --force deletes a local store's only copy; only when the user asks
 kb store config get <store>

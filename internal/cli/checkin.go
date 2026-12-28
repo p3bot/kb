@@ -63,7 +63,9 @@ func (r *reading) checkedIn(ctx context.Context, done docstore.CheckedIn, err er
 		// The error block has the row conflicts.
 		files := *done.Rebase
 		files.RowConflicts = nil
-		rep.notices = append(rep.notices, r.rebased(done.CheckoutInfo, files, true))
+		// The fix of either code already names the diff.
+		review := !hasCode(err, docstore.CodeRebased) && !hasCode(err, docstore.CodeConflicted)
+		rep.notices, rep.hints = r.rebased(done.CheckoutInfo, files, review)
 	}
 	if done.Commit != "" {
 		rep.notices = append(rep.notices, committed(done))
@@ -83,8 +85,8 @@ func (r *reading) checkedIn(ctx context.Context, done docstore.CheckedIn, err er
 	case done.Lock != "":
 		rep.interrupted = "the store already holds the edit and the checkout has ended, so do not run the command again"
 		rep.out = render.Value(r.checkoutName(done.CheckoutInfo))
-		rep.notices = append(rep.notices, render.Noticef(render.TokenUnchanged,
-			"the store already holds all that is in the checkout, so nothing was committed and the checkout has ended; %s", lockEnd(done.Lock)))
+		rep.notices = append(rep.notices, render.Noticef(render.TokenUnchanged, "nothing to commit; the checkout has ended"))
+		rep.notices = append(rep.notices, lostLock(render.TokenUnchanged, done.Lock)...)
 	default:
 		// There is no result to show: another command ended the checkout, or the
 		// checkin of a create stopped before it opened the checkout, which is then
@@ -125,32 +127,38 @@ func committed(done docstore.CheckedIn) render.Notice {
 }
 
 // rebased says how the checkout was brought up to the head. docstore reports a
-// rebase only once, so the command that gets one must print this. review points
-// at the diff, for a command that has not printed it.
-func (r *reading) rebased(c docstore.CheckoutInfo, b docstore.Rebase, review bool) render.Notice {
-	text := "clean"
-	if len(b.Conflicts) > 0 {
-		text = "conflicted in " + strings.Join(b.Conflicts, ", ")
+// rebase only once, so the command that gets one must print these notices and
+// hints. review adds the hint of the diff, for a command that has not named it.
+func (r *reading) rebased(c docstore.CheckoutInfo, b docstore.Rebase, review bool) ([]render.Notice, []string) {
+	var notices []render.Notice
+	var hints []string
+	say := func(format string, args ...any) {
+		notices = append(notices, render.Noticef(render.TokenRebased, format, args...))
 	}
+	if len(b.Conflicts) > 0 {
+		say("conflicted in %s", strings.Join(b.Conflicts, ", "))
+	} else {
+		say("clean")
+	}
+	say("the checkout now holds the head's changes too")
 	if len(b.HeadCopies) > 0 {
-		text += "; the other version of each file kb did not overwrite is at " + strings.Join(b.HeadCopies, ", ")
+		say("the other version of each file kb did not overwrite is at %s", strings.Join(b.HeadCopies, ", "))
 	}
 	if b.Renamed {
-		text += "; the document was renamed at the head, and its file is now " + c.Path
+		say("the document was renamed at the head, and its file is now %s", c.Path)
 	}
-	text += "; the checkout now holds the head's changes too"
 	if review {
-		text += ": run " + vocabulary().Diff.Expand(gitlock.Literal(c.Path)) + " to review it"
+		hints = append(hints, "To review the rebase, run "+vocabulary().Diff.Expand(gitlock.Literal(c.Path)))
 	}
 	if len(b.RowConflicts) > 0 {
 		fields := make([]string, len(b.RowConflicts))
 		for i, f := range b.RowConflicts {
 			fields[i] = fmt.Sprintf("%s (head %s, staged %s)", f.Field, orNone(f.Head), orNone(f.Staged))
 		}
-		text += "; the head also changed staged metadata, and the next checkin commits the staged values: " +
-			strings.Join(fields, ", ") + "; run " + vocabulary().MetaGet.Expand(gitlock.Literal(r.checkoutName(c))) + " to review them"
+		say("the head also changed staged metadata, and the next checkin commits the staged values: %s", strings.Join(fields, ", "))
+		hints = append(hints, "To review the metadata, run "+vocabulary().MetaGet.Expand(gitlock.Literal(r.checkoutName(c))))
 	}
-	return render.Noticef(render.TokenRebased, "%s", text)
+	return notices, hints
 }
 
 // orNone is a value as an error block writes it.
@@ -161,15 +169,13 @@ func orNone(v docformat.Value) string {
 	return v.String()
 }
 
-func lockEnd(end docstore.LockEnd) string {
-	switch end {
-	case docstore.LockReleased:
-		return "its lock was released"
-	case docstore.LockSkipped:
-		return "its lock was no longer its own, so the release was skipped"
-	case docstore.LockNone:
+// lostLock is the notice of a checkout that ended without its lock, which
+// another command had taken from it, or none when it ended as it should.
+func lostLock(token render.Token, end docstore.LockEnd) []render.Notice {
+	if end != docstore.LockSkipped {
+		return nil
 	}
-	return "it held no lock"
+	return []render.Notice{render.Noticef(token, "the lock was no longer the checkout's own, so it was not released")}
 }
 
 func (a *app) newDiscardCmd() *cobra.Command {
@@ -203,13 +209,14 @@ func (a *app) discard(ctx context.Context, path string) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	staged := "it had no staged metadata"
+	name := r.checkoutName(gone.CheckoutInfo)
+	notices := []render.Notice{render.Noticef(render.TokenRemoved, "checkout of %s", name)}
 	if gone.DroppedStaged {
-		staged = "its " + stagedMetadata(gone.StagedFields) + " went with it"
+		notices = append(notices, render.Noticef(render.TokenRemoved, "%s", stagedMetadata(gone.StagedFields)))
 	}
-	notices := []render.Notice{render.Noticef(render.TokenRemoved, "the checkout and its files are gone; %s; %s", staged, lockEnd(gone.Lock))}
+	notices = append(notices, lostLock(render.TokenRemoved, gone.Lock)...)
 	if gone.New {
-		notices = append(notices, render.Noticef(render.TokenNew, "document %s was never checked in, so it had no address and nothing of it is saved", gone.ID))
+		notices = append(notices, render.Noticef(render.TokenNew, "document %s was never saved", gone.ID))
 	}
-	return r.finish(ctx, reply{out: render.Value(r.checkoutName(gone.CheckoutInfo)), notices: notices}, nil, nil)
+	return r.finish(ctx, reply{out: render.Value(name), notices: notices}, nil, nil)
 }

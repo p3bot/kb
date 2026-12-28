@@ -42,7 +42,7 @@ func vocabulary() docstore.Vocabulary {
 		Move:            command("move"),
 		Delete:          flagged("--force", "delete"),
 		ConfigCheckout:  command("store", "config", "checkout"),
-		StoreInit:       command("store", "init", "--local"),
+		StoreInit:       flagged("--local", "store", "init"),
 		StoreInitHosted: command("store", "init"),
 		StoreRegister:   command("store", "register"),
 		StoreForget:     command("store", "forget"),

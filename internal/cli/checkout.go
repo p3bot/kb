@@ -115,14 +115,18 @@ func (r *reading) checkedOut(ctx context.Context, made docstore.Checkout, staged
 	if made.Policy != "" {
 		about += ", policy " + string(made.Policy)
 	}
-	notices := []render.Notice{render.Noticef(render.TokenCheckedOut, "%s; to save the edit, run %s", about, vocabulary().Checkin.Expand(gitlock.Literal(made.Path)))}
+	notices := []render.Notice{render.Noticef(render.TokenCheckedOut, "%s", about)}
 	if made.New {
 		notices = append(notices, neverCheckedIn(made.ID))
 	}
 	if len(staged) > 0 {
 		notices = append(notices, stagedFields(name, staged))
 	}
-	return r.finish(ctx, reply{out: render.Value(made.Path), notices: notices}, nil, nil)
+	return r.finish(ctx, reply{
+		out:     render.Value(made.Path),
+		notices: notices,
+		hints:   []string{"To save it, run " + vocabulary().Checkin.Expand(gitlock.Literal(made.Path))},
+	}, nil, nil)
 }
 
 // checkoutName is how output names what a checkout edits. A store's config.cue
@@ -139,8 +143,7 @@ func (r *reading) checkoutName(c docstore.CheckoutInfo) string {
 
 // neverCheckedIn says why the document id is not named by an address.
 func neverCheckedIn(id string) render.Notice {
-	return render.Noticef(render.TokenNew,
-		"document %s was never checked in; it has no address, and the one it was created for is not reserved until its checkin", id)
+	return render.Noticef(render.TokenNew, "document %s has no address until its checkin", id)
 }
 
 // stagedFields says that metadata of the document name waits for a checkin.

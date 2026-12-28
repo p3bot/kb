@@ -275,7 +275,7 @@ func TestReplyOrder(t *testing.T) {
 	st := docstore.Store{Name: "acme", AddressName: "acme"}
 	found := []docstore.Notice{{Store: st, Cause: errors.New("offline")}}
 	coded := docstore.CodeNameTaken.New("the name is taken", "choose another")
-	r := reply{out: render.Value("/tmp/x.md"), notices: render.StoreNotices(found), hint: "Showing 1-1 of 2 (--next t)"}
+	r := reply{out: render.Value("/tmp/x.md"), notices: render.StoreNotices(found), hints: []string{"Showing 1-1 of 2 (--next t)"}}
 
 	// docstore's own result on the error is a type that cannot be rendered.
 	m := withProbe(t, r, fault.WithResult(coded, docstore.Written{Notices: found}))

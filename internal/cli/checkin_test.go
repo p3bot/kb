@@ -57,7 +57,8 @@ func TestCheckinRebasesClean(t *testing.T) {
 	commitFile(l.machine, l.dirs["acme"], id+"-doc.md", strings.Replace(lines, "seven", "theirs", 1))
 
 	got := l.refused(path, "REBASED", 5)
-	has(t, got, "rebased: clean; ", "run kb diff "+path+" to review it", "Kept: checkout\n")
+	has(t, got, "rebased: clean\nrebased: the checkout now holds the head's changes too\n", "kb diff "+path, "Kept: checkout\n")
+	hasNot(t, got, "To review the rebase")
 	d := l.run("diff", path)
 	if !strings.Contains(d.stdout, "+mine\n") || strings.Contains(d.stdout, "+theirs\n") || d.stderr != "" || d.exit != 0 {
 		t.Errorf("diff = %+v, want only this checkout's change over the new base", d)
@@ -86,9 +87,9 @@ func TestCheckinConflicts(t *testing.T) {
 	if got.stdout != path+"\n" || got.exit != 5 {
 		t.Errorf("checkin = %+v, want the new path %s", got, path)
 	}
-	has(t, got, "rebased: conflicted in "+id+"-renamed.md, "+shot+"; ", "the other version of each file kb did not overwrite is at ", "its file is now "+path, "Code:  CONFLICTED", "Files: "+id+"-renamed.md,"+shot)
+	has(t, got, "rebased: conflicted in "+id+"-renamed.md, "+shot+"\n", "rebased: the other version of each file kb did not overwrite is at ", "rebased: the document was renamed at the head, and its file is now "+path+"\n", "Code:  CONFLICTED", "Files: "+id+"-renamed.md,"+shot)
 	_, after, _ := strings.Cut(got.stderr, " is at ")
-	theirs, _, _ := strings.Cut(after, ";")
+	theirs, _, _ := strings.Cut(after, "\n")
 	if read(t, theirs) != "\x00theirs" {
 		t.Errorf("the head's copy at %s holds %q", theirs, read(t, theirs))
 	}
@@ -240,7 +241,8 @@ func TestInterruptedRebaseIsReported(t *testing.T) {
 			if got.stdout != stdout || got.exit != test.exit {
 				t.Errorf("got %+v, want stdout %q and exit %d", got, stdout, test.exit)
 			}
-			if !strings.HasPrefix(got.stderr, "rebased: clean; the document was renamed at the head, and its file is now "+renamed) {
+			if !strings.HasPrefix(got.stderr, "rebased: clean\nrebased: the checkout now holds the head's changes too\n"+
+				"rebased: the document was renamed at the head, and its file is now "+renamed+"\n") {
 				t.Errorf("stderr = %q", got.stderr)
 			}
 			if test.code != "" {
@@ -249,10 +251,10 @@ func TestInterruptedRebaseIsReported(t *testing.T) {
 			if name == "checkin" {
 				has(t, got, `Status: head "superseded", staged "accepted"`)
 			} else {
-				has(t, got, `status (head "superseded", staged "accepted"); run kb meta get acme:renamed to review them`)
+				has(t, got, `status (head "superseded", staged "accepted")`+"\n", "To review the metadata, run kb meta get acme:renamed\n")
 			}
-			if review := strings.Contains(got.stderr, "run kb diff "+renamed+" to review it"); review != (name != "diff") {
-				t.Errorf("stderr = %q, want a pointer to kb diff except from a diff that was printed", got.stderr)
+			if named := strings.Count(got.stderr, "kb diff "+renamed); (named == 1) != (name != "diff") {
+				t.Errorf("stderr names kb diff %d times, want once except from a diff that was printed: %q", named, got.stderr)
 			}
 			hasNot(t, l.run("diff", path), "rebased:")
 		})
@@ -290,7 +292,7 @@ func TestFencedCheckout(t *testing.T) {
 	if got.stdout != "acme:doc\n" || got.exit != 0 {
 		t.Errorf("discard = %+v", got)
 	}
-	has(t, got, "the release was skipped")
+	has(t, got, "so it was not released\n")
 }
 
 func TestReadOnlyCheckin(t *testing.T) {
@@ -401,11 +403,13 @@ func TestDiscardDropsStaged(t *testing.T) {
 	id := l.add("acme:doc", lines)
 	path := l.path("checkout", "acme:doc")
 	l.set(id, "summary", "short")
-	l.want("acme:doc\n", "removed: the checkout and its files are gone; its staged metadata summary went with it; its lock was released\n", "discard", path)
+	l.want("acme:doc\n", "removed: checkout of acme:doc\nremoved: staged metadata summary\n", "discard", path)
 
 	info := docstore.CheckoutInfo{Store: hostedStore("acme"), ID: "abc"}
 	withStub(t, stub{discarded: docstore.Discarded{CheckoutInfo: info, Lock: docstore.LockNone, DroppedStaged: true}}).
-		want("abc\n", "removed: the checkout and its files are gone; its staged metadata went with it; it held no lock\n", "discard", "/p")
+		want("abc\n", "removed: checkout of abc\nremoved: staged metadata\n", "discard", "/p")
+	withStub(t, stub{discarded: docstore.Discarded{CheckoutInfo: info, Lock: docstore.LockSkipped}}).
+		want("abc\n", "removed: checkout of abc\nremoved: the lock was no longer the checkout's own, so it was not released\n", "discard", "/p")
 
 	err := fault.CodeUpstreamError.New("the host is down", "run the command again").WithDetails([2]string{"kept", "checkout, lock"})
 	has(t, withStub(t, stub{err: err}).fails("UPSTREAM_ERROR", 75, "discard", "/p"), "Kept: checkout, lock")
@@ -442,7 +446,7 @@ func TestCheckinOutcomes(t *testing.T) {
 		},
 		"unchanged, lock lost": {
 			docstore.CheckedIn{CheckoutInfo: info, Unchanged: true, Lock: docstore.LockSkipped}, nil,
-			"acme:doc\n", 0, []string{"unchanged: ", "the release was skipped"}, []string{"committed:"},
+			"acme:doc\n", 0, []string{"unchanged: nothing to commit; the checkout has ended\nunchanged: the lock was no longer the checkout's own, so it was not released\n"}, []string{"committed:"},
 		},
 		"unchanged, then failed": {
 			docstore.CheckedIn{CheckoutInfo: info, Lock: docstore.LockReleased}, fault.CodeUnknown.New("disk full", "free some space"),

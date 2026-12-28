@@ -101,14 +101,14 @@ Create a store in an existing GitHub repository, which may be empty, and check t
 setup:
 
 ```bash
-kb store init github.com/acme/kb
+kb store init acme github.com/acme/kb
 kb doctor
 ```
 
-The store takes the name of the repository's owner, here `acme`, unless you give
-`--name`. On another machine, add the same store with
-`kb store register github.com/acme/kb`. To try kb without GitHub, run
-`kb store init --local acme`.
+The store's name, here `acme`, starts the address of every document in it, is the
+same on every machine, and never changes. On another machine, add the same store
+with `kb store register github.com/acme/kb`. To try kb without GitHub, run
+`kb store init acme --local`.
 
 Start a document. kb prints the path of a file to edit, and an id that names the
 document until it is saved:

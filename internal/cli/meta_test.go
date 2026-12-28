@@ -115,7 +115,7 @@ func TestMetaGetNew(t *testing.T) {
 	l := newLibrary(t, "acme")
 	id := must(l.docs.Create(context.Background(), "acme:doc", docstore.FieldValue{Field: "status", Value: "draft"}))(t).ID
 	got := l.run("meta", "get", id)
-	has(t, got, "new: document "+id+" was never checked in", "live_checkout: ")
+	has(t, got, "new: document "+id+" has no address until its checkin\n", "live_checkout: ")
 	hasNot(t, got, "acme:doc")
 	if !strings.HasPrefix(got.stdout, "address\t"+id+"\nid\t"+id+"\ntitle\t\n") || !strings.Contains(got.stdout, "\nstatus\t(staged: draft)\n") ||
 		strings.Contains(got.stdout, "acme:doc") || got.exit != 0 {

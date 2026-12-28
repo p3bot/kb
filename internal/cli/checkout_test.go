@@ -52,8 +52,8 @@ func TestCreateEditCheckin(t *testing.T) {
 	made := l.run("create", "acme:designs/go-style", "--meta", "tags=b", "--meta", "tags=a=c", "--meta", "status=draft")
 	path := strings.TrimSuffix(made.stdout, "\n")
 	id, _, _ := strings.Cut(filepath.Base(path), "-")
-	has(t, made, "checked_out: "+id+", policy exclusive; to save the edit, run kb checkin "+path+"\n",
-		"new: document "+id+" was never checked in", "staged: the next checkin commits the staged metadata status, tags; kb meta get "+id+" shows")
+	has(t, made, "checked_out: "+id+", policy exclusive\n", "\nTo save it, run kb checkin "+path+"\n",
+		"new: document "+id+" has no address until its checkin\n", "staged: the next checkin commits the staged metadata status, tags; kb meta get "+id+" shows")
 	hasNot(t, made, "acme:")
 	if got := read(t, path); got != "# Go style\n" {
 		t.Errorf("scaffold = %q", got)
@@ -69,7 +69,7 @@ func TestCreateEditCheckin(t *testing.T) {
 	if got.stdout != otherID+"\n" || got.exit != 0 {
 		t.Errorf("discard = %+v, want the id", got)
 	}
-	has(t, got, "removed: ", "no staged metadata", "its lock was released", "new: document "+otherID)
+	has(t, got, "removed: checkout of "+otherID+"\nnew: document "+otherID+" was never saved\n")
 	hasNot(t, got, "staged:")
 	if now := l.commits(); now != before {
 		t.Errorf("a discarded create left commits: %s, then %s", before, now)
@@ -270,7 +270,7 @@ func TestCheckout(t *testing.T) {
 	id := l.add("acme:designs/go-style", "# Go\n")
 	got := l.run("checkout", "go-sty")
 	path := strings.TrimSuffix(got.stdout, "\n")
-	if got.stderr != "checked_out: acme:designs/go-style, found by a fragment, policy exclusive; to save the edit, run kb checkin "+path+"\n" {
+	if got.stderr != "checked_out: acme:designs/go-style, found by a fragment, policy exclusive\nTo save it, run kb checkin "+path+"\n" {
 		t.Errorf("stderr = %q", got.stderr)
 	}
 	if read(t, path) != "# Go\n" {
@@ -281,7 +281,7 @@ func TestCheckout(t *testing.T) {
 
 	// Nothing changed: the checkout ends with no commit.
 	before := l.commits()
-	l.want("acme:designs/go-style\n", "unchanged: the store already holds all that is in the checkout, so nothing was committed and the checkout has ended; its lock was released\n",
+	l.want("acme:designs/go-style\n", "unchanged: nothing to commit; the checkout has ended\n",
 		"checkin", path)
 	if now := l.commits(); now != before {
 		t.Errorf("commits = %s, want %s", now, before)
@@ -433,7 +433,7 @@ func TestStoreConfigCheckout(t *testing.T) {
 	l.add("acme:doc", "# Doc\n")
 	got := l.run("store", "config", "checkout", "acme")
 	path := strings.TrimSuffix(got.stdout, "\n")
-	if got.stderr != "checked_out: acme:.config; to save the edit, run kb checkin "+path+"\n" {
+	if got.stderr != "checked_out: acme:.config\nTo save it, run kb checkin "+path+"\n" {
 		t.Errorf("stderr = %q", got.stderr)
 	}
 	l.fails("CHECKED_OUT", 5, "store", "config", "checkout", "acme")
@@ -461,7 +461,7 @@ func TestStoreConfigCheckout(t *testing.T) {
 	has(t, l.run("checkout", "acme:doc"), "policy optimistic")
 
 	path = l.path("store", "config", "checkout", "acme")
-	l.want("acme:.config\n", "removed: the checkout and its files are gone; it had no staged metadata; it held no lock\n", "discard", path)
+	l.want("acme:.config\n", "removed: checkout of acme:.config\n", "discard", path)
 }
 
 // An invalid config refuses every write but the checkout that corrects it.

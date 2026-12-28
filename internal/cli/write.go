@@ -291,7 +291,7 @@ func (r *reading) wrote(done docstore.Written, field string, err error) (reply, 
 		rep.notices = append(rep.notices, render.Noticef(render.TokenStaged, "%s", text))
 		rep.interrupted = "the change is staged, so do not run the command again"
 	case done.Outcome == docstore.WriteUnchanged && err == nil:
-		rep.notices = append(rep.notices, render.Noticef(render.TokenUnchanged, "there was nothing to change, so nothing was committed or staged"))
+		rep.notices = append(rep.notices, render.Noticef(render.TokenUnchanged, "the command changed nothing"))
 	default:
 		return reply{}, withoutResult(err)
 	}

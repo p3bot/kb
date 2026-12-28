@@ -17,7 +17,7 @@ import (
 	"github.com/p3bot/x/git/gitlock"
 )
 
-const nothingChanged = "unchanged: there was nothing to change, so nothing was committed or staged\n"
+const nothingChanged = "unchanged: the command changed nothing\n"
 
 // head is the short id of the commit at the head of the store acme.
 func (l *library) head() string {
@@ -243,7 +243,7 @@ func TestWritesToANewDocument(t *testing.T) {
 		if got.stdout != id+"\n" || got.exit != 0 {
 			t.Errorf("kb %v = %+v", args, got)
 		}
-		has(t, got, "staged: ", "new: document "+id+" was never checked in")
+		has(t, got, "staged: ", "new: document "+id+" has no address until its checkin\n")
 		hasNot(t, got, "acme:")
 	}
 	l.refuses("NOT_FOUND", 3, "order", "acme:draft", "--first")

@@ -40,9 +40,9 @@ func (a *app) diff(ctx context.Context, path string) (reply, error) {
 	}
 	d, err := r.opened.Diff(ctx, path)
 	found, _ := resultOf(d, err)
-	notices := r.finished(found.CheckoutInfo, found.Rebase, err != nil)
+	notices, hints := r.finished(found.CheckoutInfo, found.Rebase, err != nil)
 	if err != nil {
-		return r.finish(ctx, reply{notices: notices}, err, nil)
+		return r.finish(ctx, reply{notices: notices, hints: hints}, err, nil)
 	}
 	if d.Staged {
 		notices = append(notices, stagedFields(r.checkoutName(d.CheckoutInfo), d.StagedFields))
@@ -50,16 +50,16 @@ func (a *app) diff(ctx context.Context, path string) (reply, error) {
 	if d.Unchanged {
 		notices = append(notices, render.Noticef(render.TokenUnchanged, "neither the files nor the metadata changed, so a checkin would commit nothing"))
 	}
-	return r.finish(ctx, reply{out: render.Raw(d.Text), notices: notices}, nil, nil)
+	return r.finish(ctx, reply{out: render.Raw(d.Text), notices: notices, hints: hints}, nil, nil)
 }
 
-// finished returns the notice of the interrupted rebase that a command finished
+// finished returns the notices and hints of the interrupted rebase that a command finished
 // before its own work, or none when b is nil. review is as in rebased.
-func (r *reading) finished(c docstore.CheckoutInfo, b *docstore.Rebase, review bool) []render.Notice {
+func (r *reading) finished(c docstore.CheckoutInfo, b *docstore.Rebase, review bool) ([]render.Notice, []string) {
 	if b == nil {
-		return nil
+		return nil, nil
 	}
-	return []render.Notice{r.rebased(c, *b, review)}
+	return r.rebased(c, *b, review)
 }
 
 func (a *app) newAttachCmd() *cobra.Command {
@@ -102,7 +102,8 @@ func (a *app) attach(ctx context.Context, path, file, name string) (reply, error
 	}
 	added, err := r.opened.Attach(ctx, path, source, name)
 	found, _ := resultOf(added, err)
-	rep := reply{notices: r.finished(found.Checkout, found.Rebase, true)}
+	var rep reply
+	rep.notices, rep.hints = r.finished(found.Checkout, found.Rebase, true)
 	if err == nil {
 		rep.out = render.Value(added.Link)
 	}

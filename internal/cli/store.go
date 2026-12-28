@@ -70,41 +70,60 @@ cannot be used, and that the policies are then empty because they are not known.
 
 func (a *app) newStoreInitCmd() *cobra.Command {
 	var local bool
-	var name, alias string
+	var alias string
 	cmd := &cobra.Command{
-		Use:   "init (<repo> | --local <name>)",
+		Use:   "init <name> (<repo> | --local)",
 		Short: "Create a store",
-		Long: `Create a store and print its name. The name never changes.
+		Long: `Create a store and print the name that addresses it. The name <name> is the
+same on every machine, starts every document address, and never changes.
 
 With <repo>, the store is created in that GitHub repository, which must exist
 and may be empty, by pushing one commit to its default branch. With --local, it
 is created in a new repository that is on this machine only.
 
-The store starts with the fields status, summary, tags, and related.`,
-		Example: `  kb store init --local scratch
-  kb store init github.com/acme/kb
-  kb store init github.com/acme/kb --name docs`,
+The store starts with the fields status, summary, tags, and related.
+
+A store locks a document while it is edited. In a public repository anyone can
+read the locks. To take none, run kb store config checkout <store>, set
+policy: default: "optimistic" in the file, and save it with kb checkin <path>.`,
+		Example: `  kb store init acme github.com/acme/kb
+  kb store init scratch --local`,
 		Args: func(cmd *cobra.Command, args []string) error {
-			if local {
-				return arguments([]string{"--local <name>"})(cmd, args)
-			}
-			return arguments([]string{"<repo>"})(cmd, args)
+			return initArguments(cmd, args, local)
 		},
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
 			if !local {
-				return a.storeInitHosted(ctx, docstore.NewHostedStore{Repo: args[0], Name: name, Alias: alias})
+				return a.storeInitHosted(ctx, docstore.NewHostedStore{Repo: args[1], Name: args[0], Alias: alias})
 			}
-			if name != "" || alias != "" {
-				return reply{}, fault.CodeInvalidArgument.New("kb store init --local takes no --name or --alias",
-					"run kb store init --local <name>, with a name that no registered store has")
+			if alias != "" {
+				return reply{}, fault.CodeInvalidArgument.New("kb store init --local takes no --alias",
+					"run kb store init <name> --local, with a name that no registered store has")
 			}
 			return a.storeInitLocal(ctx, args[0])
 		}),
 	}
 	cmd.Flags().BoolVar(&local, "local", false, "Create the store on this machine only")
-	cmd.Flags().StringVar(&name, "name", "", "Name of a store on GitHub (default the repository's owner)")
 	cmd.Flags().StringVar(&alias, "alias", "", "Name for the store on this machine, needed when a registered store has its name")
 	return cmd
+}
+
+// initArguments checks the positionals of kb store init. docstore refuses an
+// empty name too, but its fix cannot show the two forms of the command.
+func initArguments(cmd *cobra.Command, args []string, local bool) error {
+	const forms = "run kb store init <name> <repo> for a store on GitHub, or kb store init <name> --local for one on this machine only"
+	switch {
+	case len(args) > 0 && args[0] == "":
+		return fault.CodeInvalidArgument.New("the store's name is empty", forms)
+	case len(args) == 0:
+		return fault.CodeInputRequired.New("kb store init needs <name>, and <repo> or --local", forms)
+	case local && len(args) == 2:
+		return fault.CodeInvalidArgument.New("kb store init takes <repo> or --local, not both", forms)
+	case local:
+		return arguments([]string{"<name>"})(cmd, args)
+	case len(args) == 1:
+		return fault.CodeInputRequired.New("kb store init needs <name>, and <repo> or --local; only one argument was given", forms)
+	}
+	return arguments([]string{"<name>", "<repo>"})(cmd, args)
 }
 
 func (a *app) newStoreRegisterCmd() *cobra.Command {
@@ -149,8 +168,8 @@ func (a *app) newStoreAliasCmd() *cobra.Command {
 		Use:   "alias <store> (<alias> | --clear)",
 		Short: "Set or clear a store's alias on this machine",
 		Long: `Set, replace, or clear a store's alias on this machine, and print the name that
-now addresses the store. Settings saved for the store are not changed; a
-settings: notice lists those that the change affects.`,
+now addresses the store. Settings saved for the store are not changed; each one
+that the change affects is named in its own settings: notice.`,
 		Example: `  kb store alias acme work
   kb store alias work --clear`,
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -224,8 +243,18 @@ func (a *app) storeInitLocal(ctx context.Context, name string) (reply, error) {
 	}
 	return reply{
 		out:     render.Value(created.Store.AddressName),
-		notices: []render.Notice{render.Noticef(render.TokenCreated, "%s", created.Path)},
+		notices: []render.Notice{render.Noticef(render.TokenCreated, "store %s at %s", created.Store.Name, created.Path)},
+		hints:   detailsHint(created.Store, err),
 	}, err
+}
+
+// detailsHint names the command that shows a new store. After an error the only
+// next action is the error's fix, so there is none.
+func detailsHint(st docstore.Store, err error) []string {
+	if err != nil {
+		return nil
+	}
+	return []string{"For its details, run " + command("store", "get").Expand(gitlock.Literal(st.AddressName))}
 }
 
 func (a *app) storeInitHosted(ctx context.Context, n docstore.NewHostedStore) (reply, error) {
@@ -239,14 +268,14 @@ func (a *app) storeInitHosted(ctx context.Context, n docstore.NewHostedStore) (r
 		return reply{}, err
 	}
 	st := created.Store
-	notices := []render.Notice{render.Noticef(render.TokenCreated, "%s is the clone of %s, where commit %s added config.cue",
-		created.Path, st.Repo, created.Commit)}
+	notices := []render.Notice{render.Noticef(render.TokenCreated, "store %s in %s commit %s", st.Name, st.Repo, created.Commit)}
+	var hints []string
 	if created.Visibility == githost.VisibilityPublic {
 		notices = append(notices, render.Noticef(render.TokenPublic,
-			"anyone who can read %s can read its lock refs, which hold the holder's host and the document being edited; "+
-				"to take no locks, run %s, set policy: default: \"optimistic\" in the copy, and check it in", st.Repo, vocabulary().ConfigCheckout.Expand(gitlock.Literal(st.AddressName))))
+			"anyone can see the author name and email on saves and locks, and the host and document on locks"))
+		hints = append(hints, "To take no locks, see kb store init --help")
 	}
-	return reply{out: render.Value(st.AddressName), notices: append(notices, render.Aliased(st)...)}, err
+	return reply{out: render.Value(st.AddressName), notices: append(notices, render.Aliased(st)...), hints: append(hints, detailsHint(st, err)...)}, err
 }
 
 func (a *app) storeRegister(ctx context.Context, repo, alias string) (reply, error) {
@@ -260,17 +289,19 @@ func (a *app) storeRegister(ctx context.Context, repo, alias string) (reply, err
 	}
 	st := added.Store
 	var notices []render.Notice
+	var hints []string
 	if added.Existing {
-		has := "it still has no alias"
+		text, change := "store "+st.Name, "To give it an alias, run "
 		if st.Alias != "" {
-			has = "its alias is still " + st.Alias
+			text, change = text+", alias "+st.Alias, "To change the alias, run "
 		}
-		notices = append(notices, render.Noticef(render.TokenExisting,
-			"%s was already registered as store %s; %s, which %s changes", st.Repo, st.AddressName, has,
-			vocabulary().StoreAlias.Expand(gitlock.Literal(st.AddressName), gitlock.Placeholder("<alias>"))))
+		notices = append(notices, render.Noticef(render.TokenExisting, "%s", text))
+		if err == nil {
+			hints = append(hints, change+vocabulary().StoreAlias.Expand(gitlock.Literal(st.AddressName), gitlock.Placeholder("<alias>")))
+		}
 	}
 	notices = append(notices, render.StoreNotices(added.Notices)...)
-	return reply{out: render.Value(st.AddressName), notices: append(notices, render.Aliased(st)...)}, err
+	return reply{out: render.Value(st.AddressName), notices: append(notices, render.Aliased(st)...), hints: hints}, err
 }
 
 var storeFields = []string{"name", "backend", "repo", "alias", "last_sync"}
@@ -403,39 +434,38 @@ func (a *app) storeForget(ctx context.Context, name string, force bool) (reply, 
 	settings, listErr := affected(ctx, opened, func(after []docstore.Store) []config.InForce {
 		return cfg.AfterForget(forgotten.Store.Key, before, after)
 	})
-	notices := append([]render.Notice{removed(*forgotten, err == nil)}, settings...)
+	notices, hints := removed(*forgotten, err)
 	return reply{
 		out:     render.Value(forgotten.Store.AddressName),
-		notices: notices,
+		notices: append(notices, settings...),
+		hints:   hints,
 	}, errors.Join(err, listErr)
 }
 
-// removed says what a forget did with the store's repository, which is certain
-// only when it was clean.
-func removed(f docstore.ForgottenStore, clean bool) render.Notice {
+// removed says what a forget that ended with err removed. The files are certainly
+// gone only when it did not fail.
+func removed(f docstore.ForgottenStore, err error) ([]render.Notice, []string) {
 	name := f.Store.AddressName
 	if f.Store.NonPortable() {
 		name += " (named " + f.Store.Name + ")"
 	}
-	text := fmt.Sprintf("store %s is no longer registered on this machine; ", name)
-	if clean {
-		text += "its repository here, " + f.Path + ", was deleted"
-		if f.OnlyCopy {
-			text += ", and was the only copy"
-		}
-	} else {
-		text += "files may remain at " + f.Path
-		if f.OnlyCopy {
-			text += ", and may be the only copy"
-		}
+	notices := []render.Notice{render.Noticef(render.TokenRemoved, "store %s from this machine", name)}
+	switch {
+	case err != nil && f.OnlyCopy:
+		return notices, []string{"Files may remain at " + f.Path + ", and may be the only copy"}
+	case err != nil:
+		return notices, []string{"Files may remain at " + f.Path}
+	case f.OnlyCopy:
+		return append(notices, render.Noticef(render.TokenRemoved, "the only copy of its documents, at %s", f.Path)), nil
 	}
-	if f.Store.Repo != (docstore.Repo{}) {
-		text += "; " + f.Store.Repo.String() + " on the host is unchanged"
+	args := []gitlock.Arg{gitlock.Literal(f.Store.Repo.String())}
+	if f.Store.Alias != "" {
+		args = append(args, gitlock.Literal("--alias"), gitlock.Literal(f.Store.Alias))
 	}
-	return render.Noticef(render.TokenRemoved, "%s", text)
+	return notices, []string{"To add it again, run " + vocabulary().StoreRegister.Expand(args...)}
 }
 
-// affected returns the settings notice of a command that has changed which
+// affected returns the settings notices of a command that has changed which
 // stores are registered, or their aliases, or none when no saved key is found.
 func affected(ctx context.Context, opened stores, find func(after []docstore.Store) []config.InForce) ([]render.Notice, error) {
 	after, err := registered(ctx, opened)
@@ -443,13 +473,10 @@ func affected(ctx context.Context, opened stores, find func(after []docstore.Sto
 		return nil, fmt.Errorf("the change is made, but the saved settings it affects are not known: %w", err)
 	}
 	found := find(after)
-	if len(found) == 0 {
-		return nil, nil
-	}
-	parts := make([]string, len(found))
+	notices := make([]render.Notice, len(found))
 	for i, s := range found {
 		if len(s.Stores) == 0 {
-			parts[i] = fmt.Sprintf("%s is in force for no store, and is kept for a later store with the name or alias %s", s.Key, s.Key.Store)
+			notices[i] = render.Noticef(render.TokenSettings, "%s is still saved", s.Key)
 			continue
 		}
 		names := make([]string, len(s.Stores))
@@ -463,7 +490,7 @@ func affected(ctx context.Context, opened stores, find func(after []docstore.Sto
 		if len(names) > 1 {
 			noun = "stores"
 		}
-		parts[i] = fmt.Sprintf("%s is now in force for %s %s", s.Key, noun, strings.Join(names, ", "))
+		notices[i] = render.Noticef(render.TokenSettings, "%s now applies to %s %s", s.Key, noun, strings.Join(names, ", "))
 	}
-	return []render.Notice{render.Noticef(render.TokenSettings, "no saved setting was changed; %s", strings.Join(parts, "; "))}, nil
+	return notices, nil
 }
