@@ -119,7 +119,8 @@ func TestCreateArguments(t *testing.T) {
 		{"INVALID_ARGUMENT", 2, []string{"created=x"}},
 		{"INVALID_ARGUMENT", 2, []string{"title=x"}},
 		{"INVALID_VALUE", 2, []string{"status=bad"}},
-		{"INVALID_VALUE", 2, []string{"tags=a,b"}},
+		{"INVALID_VALUE", 2, []string{"tags=a,,b"}},
+		{"INVALID_VALUE", 2, []string{"tags=a,"}},
 		{"INVALID_VALUE", 2, []string{"tags= "}},
 		{"INVALID_VALUE", 2, []string{"tags=a", "tags="}},
 		{"NOT_FOUND", 3, []string{"related=acme:nosuch"}},
@@ -186,6 +187,32 @@ func TestCreateWithBody(t *testing.T) {
 	if got := l.run("create", "acme:other", "--file", "-"); got.stdout != "acme:other\n" || got.exit != 0 {
 		t.Errorf("create = %+v, want any text but none to be taken", got)
 	}
+}
+
+func TestCreateSplitsItems(t *testing.T) {
+	t.Parallel()
+	l := newLibrary(t, "acme")
+	first, second := l.add("acme:first", "# First\n"), l.add("acme:second", "# Second\n")
+	meta := []string{"--meta", "tags=a,b", "--meta", "tags=c", "--meta", "summary=one, two", "--meta", "related=acme:first, " + second}
+	saves := func(address string, args ...string) {
+		t.Helper()
+		l.commitsStaged(address, "related, summary, tags", args...)
+		for field, want := range map[string]string{"tags": "a\nb\nc\n", "summary": "one, two\n", "related": first + "\n" + second + "\n"} {
+			l.want(want, "", "meta", "get", address, field)
+		}
+	}
+	l.stdin = "# Doc\n"
+	saves("acme:whole", append([]string{"create", "acme:whole", "--file", "-"}, meta...)...)
+
+	before := l.head()
+	path := l.path(append([]string{"create", "acme:edited"}, meta...)...)
+	id, _, _ := strings.Cut(filepath.Base(path), "-")
+	has(t, l.run("meta", "get", id, "tags", "--staged"), "staged: the next checkin sets tags to a,b,c\n")
+	if l.head() != before {
+		t.Error("a create without --file made a commit")
+	}
+	write(t, path, "# Edited\n\ntext\n")
+	saves("acme:edited", "checkin", path)
 }
 
 // A checkin that is refused once the checkout exists must not lose the body.

@@ -27,10 +27,21 @@ func (l *library) head() string {
 // commitsOnce runs a write and checks that it prints address and makes one commit.
 func (l *library) commitsOnce(address string, args ...string) result {
 	l.t.Helper()
+	return l.commitsStaged(address, "", args...)
+}
+
+// commitsStaged is commitsOnce for a write that also commits staged metadata of
+// fields, as its notice lists them.
+func (l *library) commitsStaged(address, fields string, args ...string) result {
+	l.t.Helper()
+	ending := "\n"
+	if fields != "" {
+		ending = ", with the staged metadata " + fields + "\n"
+	}
 	before := l.head()
 	got := l.run(args...)
 	parent := gitIn(l.machine, l.dirs["acme"])("", "rev-parse", "HEAD^")[:7]
-	if got.stdout != address+"\n" || got.exit != 0 || parent != before || !strings.Contains(got.stderr, "committed: "+l.head()+"\n") {
+	if got.stdout != address+"\n" || got.exit != 0 || parent != before || !strings.Contains(got.stderr, "committed: "+l.head()+ending) {
 		l.t.Errorf("kb %s = %+v, want %s and one commit", strings.Join(args, " "), got, address)
 	}
 	return got
@@ -89,6 +100,43 @@ func TestMetaWrites(t *testing.T) {
 	}
 }
 
+func TestMetaWritesSplitItems(t *testing.T) {
+	t.Parallel()
+	l := newLibrary(t, "acme")
+	id := l.add("acme:doc", "# Doc\n")
+	first, second := l.add("acme:first", "# First\n"), l.add("acme:second", "# Second\n")
+	holds := func(field, want string) {
+		t.Helper()
+		if got := l.field(field); got != want {
+			t.Errorf("%s = %q, want %q", field, got, want)
+		}
+	}
+	l.commitsOnce("acme:doc", "meta", "add", "acme:doc", "tags", "a, b", "c")
+	holds("tags", "a\nb\nc\n")
+	l.commitsOnce("acme:doc", "meta", "remove", "acme:doc", "tags", "a,b")
+	holds("tags", "c\n")
+	l.stdin = "a,b\n"
+	l.commitsOnce("acme:doc", "meta", "add", "acme:doc", "tags", "-")
+	holds("tags", "c\na\nb\n")
+	l.commitsOnce("acme:doc", "meta", "remove", "acme:doc", "tags", "-")
+	holds("tags", "c\n")
+
+	l.commitsOnce("acme:doc", "meta", "add", "acme:doc", "related", "acme:first,acme:second")
+	holds("related", first+"\n"+second+"\n")
+	l.commitsOnce("acme:doc", "meta", "remove", "acme:doc", "related", first+", acme:second")
+	holds("related", "")
+
+	l.commitsOnce("acme:doc", "meta", "set", "acme:doc", "summary", "one, two")
+	holds("summary", "one, two\n")
+
+	// An item with a comma, written outside kb, goes by its exact text.
+	row := must(docformat.RowPath(id))(t)
+	source := gitIn(l.machine, l.dirs["acme"])("", "show", "HEAD:.docstore/"+row)
+	commitFile(l.machine, l.dirs["acme"], row, strings.Replace(source, `"c"`, `"a", "b", "a,b"`, 1)+"\n")
+	l.commitsOnce("acme:doc", "meta", "remove", "acme:doc", "tags", "a,b")
+	holds("tags", "a\nb\n")
+}
+
 func TestMetaWriteRefusals(t *testing.T) {
 	t.Parallel()
 	l := newLibrary(t, "acme")
@@ -113,7 +161,9 @@ func TestMetaWriteRefusals(t *testing.T) {
 		{"meta set acme:doc tags x", "INVALID_ARGUMENT", 2, nil},
 		{"meta unset acme:doc tags", "INVALID_ARGUMENT", 2, nil},
 		{"meta add acme:doc status draft", "INVALID_ARGUMENT", 2, nil},
-		{"meta add acme:doc tags a,b", "INVALID_VALUE", 2, nil},
+		{"meta add acme:doc tags auth, api", "INVALID_VALUE", 2, []string{"Fix:  leave out the space after the comma or quote the list"}},
+		{"meta add acme:doc tags a,,b", "INVALID_VALUE", 2, nil},
+		{"meta remove acme:doc tags a,,b", "INVALID_VALUE", 2, nil},
 		{"meta add acme:doc related acme:nosuch", "NOT_FOUND", 3, nil},
 		{"meta add acme:doc related " + draft, "UNREGISTERED", 5, []string{"kb checkin "}},
 		{"meta set acme:loose status draft", "UNREGISTERED", 5, []string{"kb checkout acme:loose"}},

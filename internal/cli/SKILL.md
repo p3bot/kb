@@ -36,7 +36,7 @@ kb discard <path>
 
 kb meta set <document> <field> <value>|- # text and enum fields; - reads stdin
 kb meta unset <document> <field>
-kb meta add <document> <field> <value>... # list and relation fields
+kb meta add <document> <field> <value>... # list and relation fields; a,b is two items
 kb meta remove <document> <field> <value>...
 kb order <document> --before <document>|--after <document>|--first|--last
 kb move <document> <store>:<dir>/<name> # renames too; same store only

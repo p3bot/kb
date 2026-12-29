@@ -28,6 +28,9 @@ change is staged in that checkout instead, and its checkin commits it.`
 const stdinHelp = `A value of - is read from stdin, once in a command. All of stdin is one value,
 less one line ending at its end.`
 
+const itemsHelp = `Commas separate the items of a list or relation field; line breaks never do.
+Whitespace around an item is removed. Quote a list with spaces after its commas.`
+
 func (a *app) newMetaSetCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "set <document> <field> <value>",
@@ -81,8 +84,10 @@ func (a *app) newMetaAddCmd() *cobra.Command {
 	return a.newItemsCmd("add", false, "Add items to a list", `Add items to a list or relation field of a document, in one change, and print the
 document's address. An item that the field holds is left as it is. An item of a
 relation is the address, full id, or alias of a document, and is saved as its id.
-Whitespace around an item of a list is removed. An empty or blank item is
-refused.`, `  kb meta add acme:designs/login tags auth api
+
+`+itemsHelp+`
+Give one value or more. An empty item is refused.`, `  kb meta add acme:designs/login tags auth,api
+  kb meta add acme:designs/login tags auth api
   kb meta add acme:designs/login related acme:designs/session`, stores.MetaAdd)
 }
 
@@ -90,7 +95,12 @@ func (a *app) newMetaRemoveCmd() *cobra.Command {
 	return a.newItemsCmd("remove", true, "Remove items from a list", `Remove items from a list or relation field of a document, in one change, and
 print the document's address. An item that the field does not hold is ignored. An
 item of a relation is the address, full id, or alias of a document; one that is
-gone is removed by the id that the field holds.`, `  kb meta remove acme:designs/login tags draft
+gone is removed by the id that the field holds.
+
+`+itemsHelp+`
+Give one value or more. An empty part of a value that holds a comma is refused. A
+value that is the exact text of an item the field holds removes that item alone,
+and is not split.`, `  kb meta remove acme:designs/login tags auth,api
   kb meta remove acme:designs/login related k7m2p9x4qa`, stores.MetaRemove)
 }
 
@@ -101,8 +111,6 @@ func (a *app) newItemsCmd(verb string, takesEmpty bool, short, long, example str
 		Use:   verb + " <document> <field> <value>...",
 		Short: short,
 		Long: long + `
-
-Each item is an argument of its own: a comma or a line break never separates two.
 
 ` + writeHelp + `
 
