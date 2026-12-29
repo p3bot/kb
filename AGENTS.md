@@ -111,6 +111,7 @@ Tests never touch the real machine or the network. `internal/cli` tests drive `a
 
 - `internal/cli/SKILL.md` is the skill, written with `start get contexts:skill/writing`. `catalogue_test.go` fails when its Commands block and the tree differ, and when it, the README, the docstore vocabulary, or an example names a command or flag that does not exist
 - The skill holds no deferred command and no pinned address. It does not repeat what a notice or a fix says when it is printed, and covers only what kb leaves unsaid or a fix that can mislead. Improve the printed text before adding a line here
+- `kb --help` lists commands in sections, and every root command is added through `addSection`. Help, and the `Accepted:` line of an unknown command, keep the order commands are added in, so add them in the order they are used, not by name
 - A command that only holds others comes from `group`, which marks it with the `helpOnly` annotation, so the skill needs no line for it. Nor does it need one for the `kb skill` commands, which manage the skill its reader already has
 
 ## Config

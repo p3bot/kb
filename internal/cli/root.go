@@ -31,15 +31,24 @@ without it kb runs gh auth token. HTTPS_PROXY, NO_PROXY, and SSL_CERT_FILE are t
 only network settings; those in the git config are ignored.`
 )
 
+// Help lists commands in the order they are added. Cobra's switch is for the
+// whole process, so setting it for each tree would be a race.
+func init() {
+	cobra.EnableCommandSorting = false
+}
+
 func (a *app) newRoot() *cobra.Command {
 	root := group("kb", "Agent knowledge base", `  kb store list
   kb search login token
-  kb checkout acme:designs/login`,
-		a.newGetCmd(), a.newListCmd(), a.newSearchCmd(), a.newMetaCmd(),
-		a.newCreateCmd(), a.newCheckoutCmd(), a.newCheckinCmd(), a.newDiscardCmd(), a.newDiffCmd(), a.newAttachCmd(),
-		a.newMoveCmd(), a.newDeleteCmd(), a.newOrderCmd(),
-		a.newStoreCmd(), a.newLockCmd(), a.newSyncCmd(), a.newReindexCmd(), a.newDoctorCmd(),
-		a.newConfigCmd(), a.newSkillCmd())
+  kb checkout acme:designs/login`)
+	help := a.newHelpCmd()
+	root.SetHelpCommand(help)
+	addSection(root, "Find and read:", a.newListCmd(), a.newSearchCmd(), a.newGetCmd())
+	addSection(root, "Edit:", a.newCreateCmd(), a.newCheckoutCmd(), a.newDiffCmd(), a.newAttachCmd(),
+		a.newCheckinCmd(), a.newDiscardCmd(), a.newLockCmd())
+	addSection(root, "Organise:", a.newMetaCmd(), a.newOrderCmd(), a.newMoveCmd(), a.newDeleteCmd())
+	addSection(root, "Stores:", a.newStoreCmd(), a.newSyncCmd(), a.newReindexCmd())
+	addSection(root, "Setup and help:", a.newDoctorCmd(), a.newConfigCmd(), a.newSkillCmd(), help)
 	root.Long = rootLong
 	root.SilenceErrors = true
 	root.SilenceUsage = true
@@ -48,12 +57,18 @@ func (a *app) newRoot() *cobra.Command {
 	root.PersistentFlags().BoolVar(&a.debug, "debug", false, "Write each git run and host request to stderr, with its timing, and the HTTP status of a request")
 	root.PersistentFlags().BoolP("version", "v", false, "Print the version")
 	root.SetVersionTemplate("kb version {{.Version}}\n")
-	help := a.newHelpCmd()
-	root.SetHelpCommand(help)
 	setVersion(root, a.sys.version.Version)
-	// Cobra adds the help command to the tree only when it runs.
-	setVersion(help, a.sys.version.Version)
 	return root
+}
+
+// addSection adds cmds to root under a heading of its help. Sections, and the
+// commands in each, are listed in the order they are added.
+func addSection(root *cobra.Command, title string, cmds ...*cobra.Command) {
+	root.AddGroup(&cobra.Group{ID: title, Title: title})
+	for _, cmd := range cmds {
+		cmd.GroupID = title
+	}
+	root.AddCommand(cmds...)
 }
 
 // setVersion makes --version work on every command, as Cobra answers it only

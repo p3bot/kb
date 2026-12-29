@@ -215,6 +215,30 @@ func TestHelp(t *testing.T) {
 	}
 }
 
+func TestHelpSections(t *testing.T) {
+	t.Parallel()
+	for _, cmd := range tree(t).Commands() {
+		if cmd.GroupID == "" {
+			t.Errorf("%s is in no section of the help", cmd.CommandPath())
+		}
+	}
+	help := newMachine(t).run("--help").stdout
+	if strings.Contains(help, "Additional Commands") {
+		t.Errorf("a command is outside the sections:\n%s", help)
+	}
+	rest := help
+	for _, want := range []string{
+		"\nFind and read:\n  list ", "\nEdit:\n  create ", "\n  checkin ", "\nOrganise:\n  meta ",
+		"\nStores:\n  store ", "\nSetup and help:\n  doctor ", "\n  help ",
+	} {
+		_, after, ok := strings.Cut(rest, want)
+		if !ok {
+			t.Fatalf("help has no %q in its place:\n%s", want, help)
+		}
+		rest = after
+	}
+}
+
 func TestUsageErrors(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
