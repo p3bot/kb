@@ -134,5 +134,6 @@ The cwd's git remote only orders the candidates of an ambiguous input. It is rea
 ## Conventions
 
 - Pure Go, no cgo. Linux and macOS
+- Design documents are in the design store at `p3bot:designs/kb/`, read and written with `kb`. A design whose behaviour x owns goes in `p3bot:designs/x/`
 - MPL-2.0. Scoped Commits messages, with no `Co-Authored-By` trailers
 - Do not commit, push, or tag without being asked
