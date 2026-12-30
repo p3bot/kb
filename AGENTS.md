@@ -56,6 +56,7 @@ Add a command in the change that builds it, never a stub, with its line in `inte
 | `internal/cli` | The Cobra tree, the error boundary (`app.execute`), docstore construction, tracing, and the embedded `SKILL.md`. One app and tree for each run, and no package-level flag state |
 | `internal/config` | `config.cue`: keys, decoding, comment-preserving edits, the key a per-store setting is saved under, the saved settings a change of alias or a forget affects, and the mapping to `docstore.Settings` |
 | `internal/render` | The text contract: field selection, label-value pairs, single values, times, page hints, and notices |
+| `p3bot.cue` | The manifest p3bot installs kb from, read per version. Change it with kb's package path, directories, platforms, or minimum git version |
 | `docs/` | Research on ref locking, lease clocks, rate limits, tokens, and commit ids, with harnesses that call live hosts. Each is its own Go module, so the checks below skip it |
 
 ## Checks
