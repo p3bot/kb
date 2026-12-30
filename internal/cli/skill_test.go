@@ -46,7 +46,7 @@ func TestSkillLifecycle(t *testing.T) {
 		}
 		dir := filepath.Join(base, ".claude", "skills", "kb")
 		file := filepath.Join(dir, "SKILL.md")
-		none := "not_installed: no agent installed on this machine has a copy of kb's skill in " + where + " skills directories\n"
+		none := "not_installed: no agent kb knows has a copy of kb's skill in " + where + " skills directories\n"
 
 		for _, step := range []struct {
 			verb string
@@ -75,26 +75,38 @@ func TestSkillLifecycle(t *testing.T) {
 func TestSkillNoCopyFound(t *testing.T) {
 	t.Parallel()
 	const (
-		installed = "not_installed: no agent installed on this machine has a copy of kb's skill in "
-		named     = "not_installed: none of the agents named has a copy of kb's skill in "
-		user      = "the user's skills directories\n"
-		project   = "this project's skills directories\n"
+		known   = "not_installed: no agent kb knows has a copy of kb's skill in "
+		named   = "not_installed: none of the agents named has a copy of kb's skill in "
+		user    = "the user's skills directories\n"
+		project = "this project's skills directories\n"
 	)
 	m := newAgent(t)
 	m.cwd = t.TempDir()
 	dir := filepath.Join(m.home, ".codex", "skills", "kb")
 	file := filepath.Join(dir, "SKILL.md")
 	m.want(file+"\n", "", "skill", "install", "codex")
-	m.want("", installed+user, "skill", "list")
-	m.want("", installed+user, "skill", "uninstall")
 	m.want("", named+user, "skill", "uninstall", "claude-code")
-	m.want("", installed+project, "skill", "list", "--local")
-	m.want("", installed+project, "skill", "uninstall", "--local")
+	m.want("", known+project, "skill", "list", "--local")
+	m.want("", known+project, "skill", "uninstall", "--local")
 	m.want("", named+project, "skill", "uninstall", "codex", "--local")
 	if read(t, file) != skillText {
 		t.Error("the copy of the agent that is not installed changed")
 	}
 	m.want("removed\t"+dir+"\t\n", "", "skill", "uninstall", "codex")
+	m.want("", known+user, "skill", "list")
+	m.want("", known+user, "skill", "uninstall")
+}
+
+// A copy whose agent is not found here is still listed, with no agents, and
+// removed when no agent is named.
+func TestSkillCopyWithoutInstalledAgent(t *testing.T) {
+	t.Parallel()
+	m := newAgent(t)
+	dir := filepath.Join(m.home, ".codex", "skills", "kb")
+	file := filepath.Join(dir, "SKILL.md")
+	m.want(file+"\n", "", "skill", "install", "codex")
+	m.want(file+"\t\n", "", "skill", "list")
+	m.want("removed\t"+dir+"\t\n", "", "skill", "uninstall")
 }
 
 func TestSkillErrors(t *testing.T) {

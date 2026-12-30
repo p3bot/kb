@@ -17,9 +17,8 @@ import (
 //go:embed SKILL.md
 var skillText string
 
-const skillAgentsHelp = `With no agent named, the agents are those installed on this machine. A named agent
-need not be installed. A name that kb does not know is refused, with the names it
-does.`
+const namedAgentsHelp = `A named agent need not be installed. A name that kb does not know is refused, with
+the names it does.`
 
 const localHelp = "Use the skills directories of the project in the working directory"
 
@@ -59,7 +58,7 @@ func (a *app) newSkillInstallCmd() *cobra.Command {
 file written. A copy that kb installed before is replaced. A different skill in
 its place is left as it is, and nothing is then written.
 
-` + skillAgentsHelp,
+With no agent named, the agents are those installed on this machine. ` + namedAgentsHelp,
 		Example: `  kb skill install
   kb skill install claude-code
   kb skill install --local`,
@@ -82,11 +81,11 @@ func (a *app) newSkillListCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List the installed copies of the skill",
-		Long: `List the copies of kb's skill that the agents installed on this machine read, as
-tab-separated values with no header: the path of the file, and the agents,
-comma-separated. A copy that only agents not installed here read is not listed. A
-not_installed: notice says that none of the installed agents has a copy in the
-directories searched.`,
+		Long: `List the copies of kb's skill in the skills directories of every agent kb knows, as
+tab-separated values with no header: the path of the file, and the agents installed
+on this machine that read it, comma-separated. The agents are empty when no agent
+found here reads the copy, as when an agent was removed or is not on PATH. A
+not_installed: notice says that there is no copy in the directories searched.`,
 		Example: `  kb skill list
   kb skill list --local`,
 		Args: arguments(nil),
@@ -114,9 +113,10 @@ func (a *app) newSkillUninstallCmd() *cobra.Command {
 tab-separated values with no header: removed or kept, the directory, and why it
 was kept. A directory is kept when it holds anything but kb's own skill, or when
 an agent that was not named reads it too. A not_installed: notice says that there
-was nothing to remove for those agents in the directories searched.
+was nothing to remove in the directories searched.
 
-` + skillAgentsHelp,
+With no agent named, every copy of kb's skill is removed, whether or not its agent
+is installed. ` + namedAgentsHelp,
 		Example: `  kb skill uninstall
   kb skill uninstall claude-code
   kb skill uninstall --local`,
@@ -165,9 +165,9 @@ func skillRows[T any](items []T, err error, none string, columns []string, cells
 }
 
 // noCopy says that a command found no copy of the skill. It claims only what the
-// command searched: the agents named, or else those installed, at one location.
+// command searched: the agents named, or else every agent known, at one location.
 func noCopy(named, local bool) string {
-	who, where := "no agent installed on this machine", "the user's skills directories"
+	who, where := "no agent kb knows", "the user's skills directories"
 	if named {
 		who = "none of the agents named"
 	}
