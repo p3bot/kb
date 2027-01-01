@@ -37,8 +37,8 @@ exclusive, the document is locked until then.
 
 ` + documentHelp + `
 
-With no argument, list this machine's checkouts, oldest first, as tab-separated
-values with no header: ` + strings.Join(checkoutFields, ", ") + `. The state is one of:
+With no argument, list this machine's checkouts of documents and of store
+configs, oldest first, as tab-separated values with no header: ` + strings.Join(checkoutFields, ", ") + `. The state is one of:
   unfinished  its files are not complete: it is starting, or failed to start
   stale       it lost its lock, or another checkout took its place
   missing     no file has its document's name, or its config.cue is gone; its directory
@@ -75,7 +75,7 @@ func (a *app) newStoreConfigCheckoutCmd() *cobra.Command {
 		Short: "Copy a store's config.cue to edit",
 		Long: `Copy a store's config.cue, valid or not, and print the path of the copy. Edit it,
 then save it with kb checkin <path> or drop it with kb discard <path>. The store's
-name cannot change.`,
+name and kind cannot change.`,
 		Example: `  kb store config checkout acme
   kb store config checkout docs`,
 		Args: arguments([]string{"<store>"}),
@@ -96,7 +96,7 @@ func (a *app) checkout(ctx context.Context, document string) (reply, error) {
 		return reply{}, err
 	}
 	made, err := r.opened.Checkout(ctx, a.input(ctx, document))
-	return r.checkedOut(ctx, made, nil, err)
+	return r.checkedOut(ctx, made, nil, otherTool(err))
 }
 
 // checkedOut is the reply of a command that made a checkout with metadata staged
@@ -186,6 +186,10 @@ func (a *app) checkouts(ctx context.Context, fields []string) (reply, error) {
 		if state == stateUnknown {
 			notices = append(notices, render.Noticef(render.TokenIncomplete,
 				"whether the checkout at %s is stale is not known, so treat it as live: %v", c.Path, c.StaleErr))
+		}
+		if c.KindErr != nil {
+			notices = append(notices, render.Noticef(render.TokenIncomplete,
+				"the checkout at %s cannot be checked in until this is settled, and a discard works but deletes the edit: %s", c.Path, render.Reason(withCode(c.KindErr))))
 		}
 		rows[i] = row
 	}

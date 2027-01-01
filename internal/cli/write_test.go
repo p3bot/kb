@@ -131,7 +131,7 @@ func TestMetaWritesSplitItems(t *testing.T) {
 
 	// An item with a comma, written outside kb, goes by its exact text.
 	row := must(docformat.RowPath(id))(t)
-	source := gitIn(l.machine, l.dirs["acme"])("", "show", "HEAD:.docstore/"+row)
+	source := l.show("acme", row)
 	commitFile(l.machine, l.dirs["acme"], row, strings.Replace(source, `"c"`, `"a", "b", "a,b"`, 1)+"\n")
 	l.commitsOnce("acme:doc", "meta", "remove", "acme:doc", "tags", "a,b")
 	holds("tags", "a\nb\n")
@@ -246,7 +246,7 @@ func TestEmptyMetaValues(t *testing.T) {
 	// An empty item written outside kb can still be removed.
 	l.commitsOnce("acme:doc", "meta", "add", "acme:doc", "tags", "a", "blank")
 	row := must(docformat.RowPath(id))(t)
-	source := gitIn(l.machine, l.dirs["acme"])("", "show", "HEAD:.docstore/"+row)
+	source := l.show("acme", row)
 	commitFile(l.machine, l.dirs["acme"], row, strings.Replace(source, `"blank"`, `""`, 1)+"\n")
 	if got := l.field("tags"); got != "a\n\n" {
 		t.Fatalf("tags = %q, want an empty item", got)
@@ -346,7 +346,7 @@ func TestDoctorOrderFixes(t *testing.T) {
 
 	order := func(id string) (path, source, key string) {
 		path = must(docformat.RowPath(id))(t)
-		source = gitIn(l.machine, l.dirs["acme"])("", "show", "HEAD:.docstore/"+path)
+		source = l.show("acme", path)
 		_, rest, _ := strings.Cut(source, "order:")
 		key, _, _ = strings.Cut(rest, "\n")
 		return path, source, key
@@ -395,7 +395,7 @@ func TestDelete(t *testing.T) {
 	}
 	l.refuses("NOT_FOUND", 3, "delete", "do", "--force")
 	got := l.commitsOnce("acme:doc", "delete", "acme:doc", "--force")
-	has(t, got, "referenced_by: metadata still names the deleted document, by its id "+id+", in acme:m, beta:z\n")
+	has(t, got, "referenced_by: metadata still names the deleted document, by its id "+id+", in acme:m (document \"From\"), beta:z (document \"From\")\n")
 	hasNot(t, got, "incomplete:")
 	has(t, l.refuses("NOT_FOUND", 3, "delete", "acme:doc", "--force"), "kb search", "kb list")
 	hasNot(t, l.commitsOnce("acme:m", "delete", "acme:m", "--force"), "referenced_by:")
@@ -453,7 +453,7 @@ func TestWriteOutcomes(t *testing.T) {
 	moved.Notices = []docstore.Notice{{Store: st, MovedFrom: docstore.Repo{Host: "github.com", Owner: "old", Name: "kb"}}}
 	unchanged := written
 	unchanged.Outcome = docstore.WriteUnchanged
-	refs := []docstore.DocumentRef{{ID: "zzz"}}
+	refs := []docstore.DocumentRef{{ID: "zzz", Kind: "script"}}
 	for name, test := range map[string]struct {
 		args   string
 		s      stub
@@ -473,7 +473,7 @@ func TestWriteOutcomes(t *testing.T) {
 		"deleted, then failed": {
 			"delete acme:doc --force",
 			stub{err: carried(unclean, docstore.Deleted{Written: landed, ReferencedBy: refs, BackLinksErr: unclean})}, "acme:doc\n", 1,
-			[]string{"committed: 0123456\nreferenced_by: ", " in zzz\nincomplete: ", "Error: "}, nil,
+			[]string{"committed: 0123456\nreferenced_by: ", " in zzz (script)\nincomplete: ", "Error: "}, nil,
 		},
 		"refused": {
 			"meta set acme:doc status x", stub{written: written, err: carried(docstore.CodeRowConflict.New("the head changed", "run the command again"), written)}, "", 5,
@@ -510,7 +510,7 @@ func TestWriteOutcomes(t *testing.T) {
 func (l *library) hold(store, id, message string) {
 	l.t.Helper()
 	git := gitIn(l.machine, l.dirs[store])
-	git("", "update-ref", "refs/locks/"+id, git("", "commit-tree", "HEAD^{tree}", "-m", message))
+	git("", "update-ref", "refs/locks/"+store+"/"+id, git("", "commit-tree", "HEAD^{tree}", "-m", message))
 }
 
 const (
@@ -619,7 +619,7 @@ func TestLockListFailures(t *testing.T) {
 	lock := docstore.Lock{Store: a, Info: gitlock.Info{ID: "abc", Kind: gitlock.KindCheckout, Holder: "Bob"}}
 	offline := map[string]error{"b": errOffline}
 	s := stub{
-		listed:   []docstore.StoreStatus{{Store: a}, {Store: b}},
+		listed:   []docstore.StoreStatus{{Store: a, Kind: documentKind().StoreKind}, {Store: b, KindErr: errOffline}},
 		locks:    map[string]docstore.LockList{"a": {Locks: []docstore.Lock{lock}}},
 		lockErrs: offline,
 	}

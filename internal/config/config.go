@@ -1,5 +1,6 @@
-// Package config is kb's machine-local config: the settings of config.cue, how
-// they map to docstore's, and the changes kb config makes to them.
+// Package config is kb's own config: the settings of the whole machine in
+// config.cue, how they map to docstore's, and the changes kb config makes to them.
+// What this machine keeps for one store is docstore's.
 package config
 
 import (
@@ -37,47 +38,50 @@ func (c Config) Text() []byte { return c.source.text }
 // Settings returns the docstore settings that c decides. An unset one is left to
 // docstore's default.
 func (c Config) Settings() docstore.Settings {
-	s := c.source
-	out := docstore.Settings{
-		SyncTTL:        s.age(Key{Field: SyncTTL}),
-		Identity:       s.identity(""),
-		LockAgeWarning: s.age(Key{Field: LockAgeWarning}),
+	return docstore.Settings{
+		SyncTTL:        c.age(SyncTTL),
+		Identity:       gitcli.Identity{Name: c.Get(AuthorName), Email: c.Get(AuthorEmail)},
+		LockAgeWarning: c.age(LockAgeWarning),
 		CommitPrefix:   commitPrefix,
-		Stores:         map[string]docstore.StoreSettings{},
 	}
-	for key := range s.settings {
-		if key.Store == "" {
-			continue
-		}
-		out.Stores[key.Store] = docstore.StoreSettings{
-			SyncTTL:  s.age(Key{Store: key.Store, Field: SyncTTL}),
-			Identity: s.identity(key.Store),
-			ReadOnly: s.settings[Key{Store: key.Store, Field: ReadOnly}].on,
-		}
-	}
-	return out
 }
 
-func (s source) age(key Key) *time.Duration {
-	v, ok := s.settings[key]
+func (c Config) age(f Field) *time.Duration {
+	v, ok := c.source.settings[f]
 	if !ok {
 		return nil
 	}
-	return &v.age
+	return &v.Age
 }
 
-func (s source) identity(store string) gitcli.Identity {
-	return gitcli.Identity{
-		Name:  s.settings[Key{Store: store, Field: AuthorName}].text,
-		Email: s.settings[Key{Store: store, Field: AuthorEmail}].text,
+// Get returns the saved value of f, or "" when none is.
+func (c Config) Get(f Field) string { return c.source.settings[f].Text }
+
+// GlobalIdentity reads the identity of the user's global git config.
+type GlobalIdentity func(context.Context) (gitcli.Identity, error)
+
+// InForce returns the value of f that applies to the whole machine: the saved
+// one, or else the default. It reads the git identity only when that is the
+// default.
+func (c Config) InForce(ctx context.Context, f Field, git GlobalIdentity) (string, error) {
+	if saved := c.Get(f); saved != "" {
+		return saved, nil
 	}
-}
-
-// Get returns the saved value of key, or "" when none is. For a key that
-// addresses one of stores it is the value docstore applies to that store.
-func (c Config) Get(key Key, stores []docstore.Store) string {
-	_, text := c.source.inForce(resolve(key, stores).applied)
-	return text
+	switch f {
+	case SyncTTL:
+		return defaultSyncTTL, nil
+	case LockAgeWarning:
+		return defaultLockAgeWarning, nil
+	case AuthorName, AuthorEmail:
+	}
+	id, err := git(ctx)
+	if err != nil {
+		return "", err
+	}
+	if f == AuthorName {
+		return id.Name, nil
+	}
+	return id.Email, nil
 }
 
 // File is where the config is kept.
@@ -96,6 +100,10 @@ func (f File) Load() (Config, error) {
 			"make "+f.Path+" a file this user can read").WithCause(err)
 	}
 	s, err := decode(f.Path, text)
+	if errors.Is(err, errStoreSettings) {
+		return Config{}, fault.CodeConfigInvalid.New(fmt.Sprintf("the config is not valid: %v", err),
+			"remove the stores field from "+f.Path+", and save each setting that was in it again with kb config set stores.<name>.<setting> <value>, once that store is registered").WithCause(err)
+	}
 	if err != nil {
 		return Config{}, fault.CodeConfigInvalid.New(fmt.Sprintf("the config is not valid: %v", err),
 			"correct "+f.Path+", or restore it from a backup").WithCause(err)
@@ -105,114 +113,42 @@ func (f File) Load() (Config, error) {
 
 // Change is what Set or Unset did.
 type Change struct {
-	// Key is the key the setting is saved under.
-	Key Key
 	// Value is the new value, or after Unset the one that now applies.
 	Value string
 	// Previous is the value that was saved, or "" when none was.
 	Previous string
-	// Shared is another saved setting that still decides the value in force, or
-	// nil. It is under a name the store shares, so it can govern other stores.
-	Shared *Setting
-	// Unregistered reports that Set saved a key under a name that no registered
-	// store has, so the setting changes none of them.
-	Unregistered bool
 }
 
-// Setting is a key and its saved value.
-type Setting struct {
-	Key   Key
-	Value string
-}
-
-// Set saves text as the value of key. A Change returned with an error has taken
+// Set saves text as the value of field. A Change returned with an error has taken
 // effect; every other failure leaves the config unchanged.
-func (f File) Set(ctx context.Context, key Key, text string, stores []docstore.Store) (*Change, error) {
-	v, err := parseValue(key.Field, text)
+func (f File) Set(ctx context.Context, field Field, text string) (*Change, error) {
+	v, err := field.Parse(string(field), text)
 	if err != nil {
-		return nil, errValue(key, err)
-	}
-	if err := checkAddressable(key, stores); err != nil {
 		return nil, err
 	}
-	t := resolve(key, stores)
-	return f.update(ctx, func(before source) (source, *Change, error) {
-		after, err := before.with(t.saved, v)
+	return f.update(ctx, func(before Config) (source, *Change, error) {
+		after, err := before.source.with(field, v)
+		return after, &Change{Value: text, Previous: before.Get(field)}, err
+	})
+}
+
+// Unset removes the saved value of field, if any. It reads the git identity
+// before it changes anything, and only when that is the value that then applies.
+// Its Change and error are as Set's.
+func (f File) Unset(ctx context.Context, field Field, git GlobalIdentity) (*Change, error) {
+	return f.update(ctx, func(before Config) (source, *Change, error) {
+		after, err := before.source.without(field)
 		if err != nil {
 			return source{}, nil, err
 		}
-		for _, k := range t.owned {
-			if k == t.saved {
-				continue
-			}
-			if after, err = after.without(k); err != nil {
-				return source{}, nil, err
-			}
-		}
-		_, previous := before.inForce(t.owned)
-		change := &Change{Key: t.saved, Value: text, Previous: previous, Unregistered: unregistered(key, stores)}
-		if k, still := after.inForce(t.applied); k != t.saved {
-			change.Shared = &Setting{Key: k, Value: still}
-		}
-		return after, change, nil
+		now, err := Config{source: after}.InForce(ctx, field, git)
+		return after, &Change{Value: now, Previous: before.Get(field)}, err
 	})
-}
-
-// GlobalIdentity reads the identity of the user's global git config.
-type GlobalIdentity func(context.Context) (gitcli.Identity, error)
-
-// Unset removes the saved value of key, if any. It reads the git identity before
-// it changes anything, and only when that is the value that then applies. Its
-// Change and error are as Set's.
-func (f File) Unset(ctx context.Context, key Key, stores []docstore.Store, git GlobalIdentity) (*Change, error) {
-	t := resolve(key, stores)
-	return f.update(ctx, func(before source) (source, *Change, error) {
-		after := before
-		for _, k := range t.owned {
-			var err error
-			if after, err = after.without(k); err != nil {
-				return source{}, nil, err
-			}
-		}
-		_, previous := before.inForce(t.owned)
-		change := &Change{Key: t.saved, Previous: previous}
-		if k, still := after.inForce(t.applied); still != "" {
-			change.Value, change.Shared = still, &Setting{Key: k, Value: still}
-			return after, change, nil
-		}
-		var err error
-		change.Value, err = after.fallback(ctx, key.Field, git)
-		return after, change, err
-	})
-}
-
-// fallback returns the value of a field that nothing saved for a store decides.
-func (s source) fallback(ctx context.Context, f Field, git GlobalIdentity) (string, error) {
-	if machine, ok := s.settings[Key{Field: f}]; ok {
-		return machine.text, nil
-	}
-	switch f {
-	case SyncTTL:
-		return defaultSyncTTL, nil
-	case LockAgeWarning:
-		return defaultLockAgeWarning, nil
-	case ReadOnly:
-		return "false", nil
-	case AuthorName, AuthorEmail:
-	}
-	id, err := git(ctx)
-	if err != nil {
-		return "", err
-	}
-	if f == AuthorName {
-		return id.Name, nil
-	}
-	return id.Email, nil
 }
 
 // update replaces the config with what edit makes of it, as one step under the
 // lock.
-func (f File) update(ctx context.Context, edit func(source) (source, *Change, error)) (_ *Change, err error) {
+func (f File) update(ctx context.Context, edit func(Config) (source, *Change, error)) (_ *Change, err error) {
 	if err := xdg.Ensure(filepath.Dir(f.Lock)); err != nil {
 		return nil, f.errWrite(err)
 	}
@@ -229,7 +165,7 @@ func (f File) update(ctx context.Context, edit func(source) (source, *Change, er
 	if err != nil {
 		return nil, err
 	}
-	after, change, err := edit(before.source)
+	after, change, err := edit(before)
 	if err != nil {
 		return nil, err
 	}

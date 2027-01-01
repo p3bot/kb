@@ -19,7 +19,7 @@ description: >-
 ## Commands
 
 ```
-kb store list [--fields name,backend,repo,alias,last_sync]
+kb store list [--fields name,backend,repo,alias,last_sync,kind,directory]
 kb store get <store>
 kb list [<store>:[<dir>]] [--recursive] [--limit 25] [--next <token>] [--fields address,title,status] [--refresh]
 kb search <terms>... [--store <store>]... [--limit 10] [--next <token>] [--fields address,title] [--refresh]
@@ -46,11 +46,12 @@ kb lock list [<store>] [--fields address,holder,host,age]
 kb lock get <document>
 kb lock release <document> --force # only when the user asks
 
-kb store register <repo> [--alias <alias>]
+kb store register <repo> [--alias <store>=<alias>]... # adds every store of the repository
 kb store init <name> --local
-kb store init <name> <repo> [--alias <alias>] # pushes a commit; only when the user asks
+kb store init <name> <repo> <dir> [--alias <alias>] # pushes a commit; only when the user asks
 kb store alias <store> <alias>|--clear
 kb store forget <store> [--force] # --force deletes a local store's only copy; only when the user asks
+kb store reclone <store> # replaces a damaged clone, when a fix says to
 kb store config get <store>
 kb store config checkout <store> # policy and fields; save with kb checkin <path>
 

@@ -21,8 +21,8 @@ func (a *app) newDoctorCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "doctor",
 		Short: "Check this machine and its stores for problems",
-		Long: `Check this machine and every registered store, and list the problems found as
-tab-separated values with no header, errors first: ` + strings.Join(checkFields, ", ") + `.
+		Long: `Check this machine and every registered store, of any kind, and list the
+problems found as tab-separated values with no header, errors first: ` + strings.Join(checkFields, ", ") + `.
 
 An error stops reading, editing, or saving, and the exit code is then 1. A warning
 does not, and warnings alone exit 0. A check that could not run is a warning. A
@@ -69,26 +69,45 @@ func levelRank(r docstore.CheckResult) int {
 	return 1
 }
 
-// health is what docstore's checks found. Settings that cannot be loaded are a
-// result too, and stop the others, which could write to a store that the settings
-// make read-only here.
+// health is what docstore's checks found. kb's own config that cannot be loaded is
+// a result too, beside what the checks find under the default settings. Without a
+// home directory there are no stores to check.
 func (a *app) health(ctx context.Context) (docstore.Health, error) {
-	_, opened, err := a.openStores()
+	_, err := a.layout()
 	if hasCode(err, fault.CodeConfigInvalid) {
-		p := fault.Payload(err)
-		return docstore.Health{Machine: []docstore.CheckResult{
-			{Level: docstore.LevelError, Code: p.Code, Problem: p.Message, Fix: p.Fix},
-			{
-				Level: docstore.LevelWarning, Code: docstore.CheckIncomplete,
-				Problem: "no store was checked, since the settings of this machine are not known",
-				Fix:     "correct what the " + p.Code + " result names, then run kb doctor again",
-			},
-		}}, nil
+		return docstore.Health{Machine: unchecked(err, "no store was checked, since the settings of this machine are not known",
+			"correct what the CONFIG_INVALID result names, then run kb doctor again")}, nil
 	}
 	if err != nil {
 		return docstore.Health{}, err
 	}
-	return opened.Doctor(ctx)
+	file, cfg, err := a.config()
+	var own []docstore.CheckResult
+	switch {
+	case hasCode(err, fault.CodeConfigInvalid):
+		own = unchecked(err, "the checks used the default settings, so results about the commit author and the age of locks and checkouts may be wrong",
+			"correct "+file.Path+" first, then run kb doctor again")
+	case err != nil:
+		return docstore.Health{}, err
+	}
+	// A config that cannot be loaded holds no settings, which is the defaults.
+	opened, err := a.open(cfg.Settings(), nil)
+	if err != nil {
+		return docstore.Health{}, err
+	}
+	found, err := opened.Doctor(ctx)
+	found.Machine = append(own, found.Machine...)
+	return found, err
+}
+
+// unchecked is the results of a cause that cannot be loaded, and of what that
+// means for the other checks.
+func unchecked(cause error, problem, fix string) []docstore.CheckResult {
+	p := fault.Payload(cause)
+	return []docstore.CheckResult{
+		{Level: docstore.LevelError, Code: p.Code, Problem: p.Message, Fix: p.Fix},
+		{Level: docstore.LevelWarning, Code: docstore.CheckIncomplete, Problem: problem, Fix: fix},
+	}
 }
 
 // namedIn returns the stores whose addresses the results of h can hold.

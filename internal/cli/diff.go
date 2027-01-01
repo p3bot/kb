@@ -20,7 +20,7 @@ from, or last brought up to. Staged metadata is not in it: a staged: notice name
 the fields.
 
 ` + checkoutHelp,
-		Example: `  kb diff ~/.agents/p3bot/kb/checkouts/acme-x4p2k9m7qa/k7m2p9x4qa/b3d5/k7m2p9x4qa-login.md
+		Example: `  kb diff ~/.agents/p3bot/docstore/checkouts/acme-x4p2k9m7qa/k7m2p9x4qa/b3d5/k7m2p9x4qa-login.md
   kb diff .`,
 		Args: arguments([]string{"<path>"}),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {

@@ -3,6 +3,7 @@ package render
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -139,6 +140,8 @@ func TestStoreNotices(t *testing.T) {
 		"moved, stale, and lacking a write": {
 			docstore.Notice{Store: st, MovedFrom: old, LastSync: synced, Cause: offline, Lacks: &docstore.OwnWrite{Commit: "abc", Made: synced}},
 			[]string{"moved: ", "stale_clone: ", "missing_own_write: the clone of store acme lacks this machine's own last write, commit abc made " + Time(synced)}},
+		"left out": {docstore.Notice{Store: st, MovedFrom: old, LeftOut: true, Cause: docstore.CodeStoreConfigInvalid.New("it is junk", "correct it")},
+			[]string{"moved: ", "left_out: store acme could not be read, so its documents may be missing from the answer: STORE_CONFIG_INVALID: it is junk; fix: correct it"}},
 		"uncertain write": {docstore.Notice{Store: st, Lacks: &docstore.OwnWrite{Commit: "abc", Uncertain: true, Made: synced}},
 			[]string{"missing_own_write: the clone of store acme may lack "}},
 	} {
@@ -164,5 +167,13 @@ func TestAliased(t *testing.T) {
 	want := "aliased: work is this machine's alias for store acme (github.com/acme/docs); do not save an address that uses it"
 	if len(got) != 1 || got[0].String() != want {
 		t.Errorf("notices = %v, want only %q", got, want)
+	}
+}
+
+func TestReason(t *testing.T) {
+	t.Parallel()
+	err := fmt.Errorf("index store acme: %w", fault.CodeNotFound.New("it is gone", "restore it"))
+	if got, want := Reason(err), "NOT_FOUND: index store acme: it is gone; fix: restore it"; got != want {
+		t.Errorf("Reason = %q, want %q", got, want)
 	}
 }

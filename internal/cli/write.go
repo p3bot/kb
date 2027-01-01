@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -83,7 +84,8 @@ whatever its type.
 func (a *app) newMetaAddCmd() *cobra.Command {
 	return a.newItemsCmd("add", false, "Add items to a list", `Add items to a list or relation field of a document, in one change, and print the
 document's address. An item that the field holds is left as it is. An item of a
-relation is the address, full id, or alias of a document, and is saved as its id.
+relation is the address, full id, or alias of a document of any kind, such as a
+ticket, and is saved as its id.
 
 `+itemsHelp+`
 Give one value or more. An empty item is refused.`, `  kb meta add acme:designs/login tags auth,api
@@ -222,7 +224,7 @@ func (a *app) newDeleteCmd() *cobra.Command {
 		Long: `Delete a document with its attachments and metadata, in one commit, and print the
 address it had. kb cannot undo this: only the history of the store's repository
 then holds the document. Documents whose metadata still names it are listed in a
-referenced_by: notice.
+referenced_by: notice, each with its kind and title.
 
 A document that is checked out on this machine cannot be deleted.
 
@@ -251,13 +253,17 @@ func (a *app) delete(ctx context.Context, document string) (reply, error) {
 	found, _ := resultOf(deleted, err)
 	rep, err := r.wrote(found.Written, "", err)
 	if len(found.ReferencedBy) > 0 {
-		names := make([]string, len(found.ReferencedBy))
+		names, described := make([]string, len(found.ReferencedBy)), make([]string, len(found.ReferencedBy))
 		for i, d := range found.ReferencedBy {
 			names[i] = documentName(d.Address, d.ID)
+			described[i] = names[i] + " (" + d.Kind + ")"
+			if d.Title != "" {
+				described[i] = names[i] + " (" + d.Kind + " " + strconv.Quote(d.Title) + ")"
+			}
 		}
-		slices.Sort(names)
+		slices.Sort(described)
 		rep.notices = append(rep.notices, render.Noticef(render.TokenReferencedBy, "metadata still names the deleted document, by its id %s, in %s",
-			found.ID, strings.Join(names, ", ")))
+			found.ID, strings.Join(described, ", ")))
 		if listErr := r.nameAll(ctx, names); listErr != nil {
 			err = errors.Join(err, listErr)
 		}
@@ -301,7 +307,7 @@ func (r *reading) wrote(done docstore.Written, field string, err error) (reply, 
 	case done.Outcome == docstore.WriteUnchanged && err == nil:
 		rep.notices = append(rep.notices, render.Noticef(render.TokenUnchanged, "the command changed nothing"))
 	default:
-		return reply{}, withoutResult(err)
+		return reply{}, otherTool(withoutResult(err))
 	}
 	rep.out = render.Value(name)
 	if done.New {

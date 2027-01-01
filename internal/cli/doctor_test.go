@@ -75,7 +75,7 @@ func TestDoctorIncompleteCheck(t *testing.T) {
 	l := newLibrary(t, "acme")
 	l.add("acme:doc", "# Doc\n")
 	l.checkout("acme:doc")
-	records, err := filepath.Glob(filepath.Join(l.home, ".local", "state", "kb", "stores", "*", "checkouts", "*"))
+	records, err := filepath.Glob(filepath.Join(l.home, ".local", "state", "docstore", "stores", "*", "checkouts", "*"))
 	if err != nil || len(records) != 1 {
 		t.Fatalf("checkout records = %q, %v", records, err)
 	}
@@ -114,32 +114,48 @@ func TestDoctorPrintsResultsAsGiven(t *testing.T) {
 	has(t, withStub(t, stub{health: health}).run("doctor"), "aliased: work ")
 }
 
-// Without the settings no store may be probed, as one could be read-only here.
-func TestDoctorWithoutSettings(t *testing.T) {
+// Without a home directory there is nowhere to find a store.
+func TestDoctorWithoutHome(t *testing.T) {
 	t.Parallel()
-	for name, test := range map[string]struct {
-		spoil func(*machine)
-		names string
-	}{
-		"invalid config": {func(m *machine) { m.writeConfig("author: 3\n") }, "config.cue"},
-		"no home":        {func(m *machine) { m.home = "" }, "home directory"},
-	} {
-		m := newMachine(t)
-		test.spoil(m)
-		m.open = func(docstore.Options) (stores, error) {
-			t.Errorf("%s: doctor opened the stores", name)
-			return stub{}, nil
-		}
-		got := m.run("doctor")
-		first, rest, _ := strings.Cut(got.stdout, "\n")
-		if got.exit != 1 || !strings.HasPrefix(first, "error\tCONFIG_INVALID\t\t") || !strings.Contains(first, test.names) {
-			t.Errorf("%s: doctor = %+v, want the cause as an error", name, got)
-		}
-		if !strings.HasPrefix(rest, "warning\tCHECK_INCOMPLETE\t\t") || !strings.HasSuffix(rest, "\tcorrect what the CONFIG_INVALID result names, then run kb doctor again\n") {
-			t.Errorf("%s: row %q does not say that the checks did not run", name, rest)
-		}
-		has(t, got, "UNHEALTHY")
+	m := newMachine(t)
+	m.home = ""
+	m.open = func(docstore.Options) (stores, error) {
+		t.Error("doctor opened the stores")
+		return stub{}, nil
 	}
+	got := m.run("doctor")
+	first, rest, _ := strings.Cut(got.stdout, "\n")
+	if got.exit != 1 || !strings.HasPrefix(first, "error\tCONFIG_INVALID\t\t") || !strings.Contains(first, "home directory") {
+		t.Errorf("doctor = %+v, want the cause as an error", got)
+	}
+	if rest != "warning\tCHECK_INCOMPLETE\t\tno store was checked, since the settings of this machine are not known\tcorrect what the CONFIG_INVALID result names, then run kb doctor again\n" {
+		t.Errorf("row %q does not say that the checks did not run", rest)
+	}
+	has(t, got, "UNHEALTHY")
+}
+
+func TestDoctorWithAnInvalidConfig(t *testing.T) {
+	t.Parallel()
+	l := newLibrary(t, "acme")
+	l.add("acme:doc", "# Doc\n")
+	commitFile(l.machine, l.dirs["acme"], "stray.txt", "x")
+	l.writeConfig("author: 3\n")
+	l.env["GIT_CONFIG_GLOBAL"] = filepath.Join(l.home, ".gitconfig")
+	write(t, filepath.Join(l.home, ".gitconfig"), "[user]\n\tname = Ada\n\temail = ada@example.com\n")
+	got := l.run("doctor")
+	rows := strings.Split(strings.TrimSuffix(got.stdout, "\n"), "\n")
+	if got.exit != 1 || len(rows) != 3 {
+		t.Fatalf("doctor = %+v, want three rows and exit 1", got)
+	}
+	for i, want := range []string{"error\tCONFIG_INVALID\t\t", "warning\tCHECK_INCOMPLETE\t\tthe checks used the default settings, ", "warning\tOWNERLESS_FILE\tacme"} {
+		if !strings.HasPrefix(rows[i], want) {
+			t.Errorf("row %q does not start with %q", rows[i], want)
+		}
+	}
+	if !strings.HasSuffix(rows[1], "\tcorrect "+l.configPath()+" first, then run kb doctor again") {
+		t.Errorf("row %q does not say what to do first", rows[1])
+	}
+	has(t, got, "UNHEALTHY")
 }
 
 func TestDoctorInterrupted(t *testing.T) {
@@ -164,7 +180,7 @@ func TestDoctorUndeclaredField(t *testing.T) {
 	l.want("", healthy, "doctor")
 
 	path := l.path("store", "config", "checkout", "acme")
-	write(t, path, "name: \"acme\"\nfields: status: {type: \"enum\", values: [\"draft\"]}\n")
+	write(t, path, documentConfig+"name: \"acme\"\nfields: status: {type: \"enum\", values: [\"draft\"]}\n")
 	if got := l.run("checkin", path); got.exit != 0 {
 		t.Fatalf("checkin = %+v", got)
 	}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/p3bot/x/clikit/fault"
+	"github.com/p3bot/x/doc/docformat"
 	"github.com/p3bot/x/doc/docstore"
 )
 
@@ -25,7 +26,7 @@ type library struct {
 
 func newLibrary(t *testing.T, names ...string) *library {
 	t.Helper()
-	m := newAuthor(t, "")
+	m := newAuthor(t)
 	l := &library{machine: m, docs: m.docstore(), dirs: map[string]string{}}
 	for _, name := range names {
 		made, err := l.docs.InitLocal(context.Background(), docstore.NewLocalStore{Name: name, Schema: starterSchema()})
@@ -35,6 +36,25 @@ func newLibrary(t *testing.T, names ...string) *library {
 		l.dirs[name] = made.Path
 	}
 	return l
+}
+
+// show is the committed text of a file of a store.
+func (l *library) show(store, name string) string {
+	l.t.Helper()
+	return gitIn(l.machine, l.dirs[store])("", "show", "HEAD:"+storeDir(l.machine, l.dirs[store])+name)
+}
+
+// ticketKind is the kind of another tool, whose stores kb only manages.
+func ticketKind() docstore.Kind {
+	return docstore.Kind{StoreKind: docformat.StoreKind{Name: "ticket", Extension: ".md", Syntax: docformat.SyntaxMarkdown}}
+}
+
+// other adds a store of another kind, and returns the stores as its tool has them.
+func (l *library) other(name string, kind docstore.Kind) *docstore.Stores {
+	l.t.Helper()
+	tool := l.docstoreOf(kind, time.Now)
+	l.dirs[name] = must(tool.InitLocal(context.Background(), docstore.NewLocalStore{Name: name, Schema: starterSchema()}))(l.t).Path
+	return tool
 }
 
 func must[T any](v T, err error) func(*testing.T) T {
@@ -389,43 +409,42 @@ func TestRefreshOfASchema(t *testing.T) {
 	l.failsNoted("UPSTREAM_ERROR", 75, "list", "--fields", "status", "--refresh")
 }
 
-func TestRefreshSettings(t *testing.T) {
+func TestRefreshOverridesEveryTTL(t *testing.T) {
 	t.Parallel()
 	l := newLibrary(t, "acme")
 	l.add("acme:guide", "# Guide\n")
-	l.writeConfig(author + "\"sync-ttl\": \"1h\"\nstores: acme: {\"sync-ttl\": \"2h\", readonly: true}\n")
-	var got docstore.Settings
+	l.writeConfig(author + "\"sync-ttl\": \"1h\"\n")
+	var got docstore.Options
 	l.open = func(opts docstore.Options) (stores, error) {
-		got = opts.Settings
+		got = opts
 		return openDocstore(opts)
 	}
 	for _, args := range [][]string{{"get", "guide"}, {"list"}, {"search", "guide"}, {"meta", "get", "guide"}} {
-		if r := l.run(args...); r.exit != 0 || *got.SyncTTL != time.Hour || *got.Stores["acme"].SyncTTL != 2*time.Hour {
+		if r := l.run(args...); r.exit != 0 || *got.Settings.SyncTTL != time.Hour || got.OverrideSyncTTL != nil {
 			t.Errorf("kb %v = %+v, under %+v", args, r, got)
 		}
-		if r := l.run(append(args, "--refresh")...); r.exit != 0 || *got.SyncTTL != 0 || got.Stores["acme"].SyncTTL != nil || !got.Stores["acme"].ReadOnly {
+		if r := l.run(append(args, "--refresh")...); r.exit != 0 || got.OverrideSyncTTL == nil || *got.OverrideSyncTTL != 0 {
 			t.Errorf("kb %v --refresh = %+v, under %+v", args, r, got)
 		}
 	}
 }
 
-// synced tells the settings that each docstore call of a command is made under.
+// synced tells the sync TTL that each docstore call of a command is made under.
 type synced struct {
 	stores
-	settings docstore.Settings
-	called   func(call string, s docstore.Settings)
+	called func(call string)
 }
 
 func (s synced) List(ctx context.Context, req docstore.ListRequest) (docstore.Page[docstore.Entry], error) {
-	s.called("list", s.settings)
+	s.called("list")
 	return s.stores.List(ctx, req)
 }
 func (s synced) MetaGet(ctx context.Context, in docstore.Input) (docstore.Metadata, error) {
-	s.called("meta get", s.settings)
+	s.called("meta get")
 	return s.stores.MetaGet(ctx, in)
 }
 func (s synced) ReadConfig(ctx context.Context, store string) (docstore.ConfigFile, error) {
-	s.called("config "+store, s.settings)
+	s.called("config " + store)
 	return s.stores.ReadConfig(ctx, store)
 }
 
@@ -434,18 +453,14 @@ func TestSchemaReadsDoNotSync(t *testing.T) {
 	t.Parallel()
 	l := newLibrary(t, "acme", "beta")
 	draft := must(l.docs.Create(context.Background(), "acme:draft"))(t).ID
-	l.writeConfig(author + "\"sync-ttl\": \"1h\"\nstores: acme: {\"sync-ttl\": \"0\", readonly: true}\n")
 	var calls []string
 	l.open = func(opts docstore.Options) (stores, error) {
 		opened, err := openDocstore(opts)
-		return synced{stores: opened, settings: opts.Settings, called: func(call string, s docstore.Settings) {
-			ttl := map[time.Duration]string{time.Hour: "1h", 0: "0", math.MaxInt64: "never"}[*s.SyncTTL]
-			acme := s.Stores["acme"]
-			if own := acme.SyncTTL != nil; own != (ttl == "1h") || !acme.ReadOnly {
-				t.Errorf("%s is under %+v", call, s)
-			}
-			calls = append(calls, call+" "+ttl)
-		}}, err
+		ttl := "saved"
+		if over := opts.OverrideSyncTTL; over != nil {
+			ttl = map[time.Duration]string{0: "0", math.MaxInt64: "never"}[*over]
+		}
+		return synced{stores: opened, called: func(call string) { calls = append(calls, call+" "+ttl) }}, err
 	}
 	for _, test := range []struct {
 		args []string
@@ -455,7 +470,7 @@ func TestSchemaReadsDoNotSync(t *testing.T) {
 		{[]string{"list", "--fields", "title"}, "list %"},
 		{[]string{"meta", "get", draft, "status"}, "meta get %, config acme never"},
 	} {
-		for first, flags := range map[string][]string{"1h": nil, "0": {"--refresh"}} {
+		for first, flags := range map[string][]string{"saved": nil, "0": {"--refresh"}} {
 			calls = nil
 			got := l.run(append(test.args, flags...)...)
 			if want := strings.ReplaceAll(test.want, "%", first); got.exit != 0 || strings.Join(calls, ", ") != want {

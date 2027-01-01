@@ -16,7 +16,6 @@ import (
 	"cuelang.org/go/cue/token"
 
 	"github.com/p3bot/x/clikit/fault"
-	"github.com/p3bot/x/doc/docaddress"
 )
 
 // source is the text of a config file and the settings in it. The file is CUE
@@ -26,11 +25,11 @@ type source struct {
 	path     string
 	text     []byte
 	file     *ast.File
-	settings map[Key]setting
+	settings map[Field]setting
 }
 
 type setting struct {
-	value
+	Value
 	literal *ast.BasicLit
 	place   place
 }
@@ -43,12 +42,16 @@ type place struct {
 	field *ast.Field
 }
 
+// errStoreSettings refuses the settings of one store, which kb kept in this file
+// before docstore kept them.
+var errStoreSettings = errors.New("the stores field is not allowed, since the settings of a store are kept with the store")
+
 func decode(path string, text []byte) (source, error) {
 	f, err := parser.ParseFile(path, text, parser.ParseComments)
 	if err != nil {
 		return source{}, syntaxError(path, err)
 	}
-	s := source{path: path, text: text, file: f, settings: map[Key]setting{}}
+	s := source{path: path, text: text, file: f, settings: map[Field]setting{}}
 	return s, s.read(nil, &f.Decls, nil)
 }
 
@@ -61,30 +64,28 @@ func (s source) read(path []string, decls *[]ast.Decl, chain *place) error {
 		}
 		f, ok := d.(*ast.Field)
 		if !ok || f.Constraint != token.ILLEGAL || f.Alias != nil || len(f.Attrs) > 0 {
-			return s.errorAt(d.Pos(), "only plain fields and comments are allowed")
+			return s.errorAt(d.Pos(), errors.New("only plain fields and comments are allowed"))
 		}
 		label, ok := labelText(f.Label)
 		if !ok {
-			return s.errorAt(f.Pos(), "a field label is not a plain name")
+			return s.errorAt(f.Pos(), errors.New("a field label is not a plain name"))
 		}
 		at := append(slices.Clone(path), label)
 		where := place{decls: decls, field: f}
 		if chain != nil {
 			where = *chain
 		}
-		if len(at) == 2 && at[0] == storesLabel {
-			if err := docaddress.CheckStoreName(label); err != nil {
-				return s.errorAt(f.Pos(), err.Error())
-			}
+		if at[0] == "stores" {
+			return s.errorAt(f.Pos(), errStoreSettings)
 		}
-		key, kind := classify(at)
+		name, kind := classify(at)
 		switch kind {
 		case pathUnknown:
-			return s.errorAt(f.Pos(), "unknown field "+strings.Join(at, "."))
+			return s.errorAt(f.Pos(), errors.New("unknown field "+strings.Join(at, ".")))
 		case pathStruct:
 			body, ok := f.Value.(*ast.StructLit)
 			if !ok {
-				return s.errorAt(f.Value.Pos(), strings.Join(at, ".")+" is not a struct")
+				return s.errorAt(f.Value.Pos(), errors.New(strings.Join(at, ".")+" is not a struct"))
 			}
 			var inner *place
 			if !body.Lbrace.IsValid() {
@@ -94,7 +95,7 @@ func (s source) read(path []string, decls *[]ast.Decl, chain *place) error {
 				return err
 			}
 		case pathSetting:
-			if err := s.add(key, where, f.Value); err != nil {
+			if err := s.add(name, where, f.Value); err != nil {
 				return err
 			}
 		}
@@ -102,30 +103,20 @@ func (s source) read(path []string, decls *[]ast.Decl, chain *place) error {
 	return nil
 }
 
-func (s source) add(key Key, where place, expr ast.Expr) error {
-	if _, ok := s.settings[key]; ok {
-		return s.errorAt(expr.Pos(), key.String()+" is given twice")
+func (s source) add(name Field, where place, expr ast.Expr) error {
+	if _, ok := s.settings[name]; ok {
+		return s.errorAt(expr.Pos(), fmt.Errorf("%s is given twice", name))
 	}
 	lit, _ := expr.(*ast.BasicLit)
-	var text string
-	var ok bool
-	want := "a string"
-	if key.Field == ReadOnly {
-		want = "true or false"
-		if ok = lit != nil && (lit.Kind == token.TRUE || lit.Kind == token.FALSE); ok {
-			text = lit.Value
-		}
-	} else {
-		text, ok = stringText(lit)
-	}
+	text, ok := stringText(lit)
 	if !ok {
-		return s.errorAt(expr.Pos(), key.String()+" is not "+want)
+		return s.errorAt(expr.Pos(), fmt.Errorf("%s is not a string", name))
 	}
-	v, err := parseValue(key.Field, text)
+	v, err := name.parse(text)
 	if err != nil {
-		return s.errorAt(expr.Pos(), key.String()+": "+err.Error())
+		return s.errorAt(expr.Pos(), fmt.Errorf("%s: %w", name, err))
 	}
-	s.settings[key] = setting{value: v, literal: lit, place: where}
+	s.settings[name] = setting{Value: v, literal: lit, place: where}
 	return nil
 }
 
@@ -153,8 +144,8 @@ func stringText(lit *ast.BasicLit) (string, bool) {
 	return text, err == nil
 }
 
-func (s source) errorAt(pos token.Pos, message string) error {
-	return fmt.Errorf("%s:%d:%d: %s", s.path, pos.Line(), pos.Column(), message)
+func (s source) errorAt(pos token.Pos, cause error) error {
+	return fmt.Errorf("%s:%d:%d: %w", s.path, pos.Line(), pos.Column(), cause)
 }
 
 // syntaxError returns the first error of a parse, with its place in the file.
@@ -168,31 +159,22 @@ func syntaxError(path string, err error) error {
 	return fmt.Errorf("%s: %s", path, message)
 }
 
-// with returns s with key set to v.
-func (s source) with(key Key, v value) (source, error) {
-	if s.settings[key].text == v.text {
+// with returns s with name set to v.
+func (s source) with(name Field, v Value) (source, error) {
+	if s.settings[name].Text == v.Text {
 		return s, nil
 	}
-	return s.edit(func(tree source) (map[Key]string, error) {
+	return s.edit(func(tree source) (map[Field]string, error) {
 		want := s.values()
-		want[key] = v.text
-		lit := v.text
-		if key.Field != ReadOnly {
-			lit = literal.String.Quote(v.text)
-		}
-		if old, ok := tree.settings[key]; ok {
+		want[name] = v.Text
+		lit := literal.String.Quote(v.Text)
+		if old, ok := tree.settings[name]; ok {
 			old.literal.Value = lit
-			if key.Field == ReadOnly {
-				old.literal.Kind = token.FALSE
-				if v.on {
-					old.literal.Kind = token.TRUE
-				}
-			}
 			return want, nil
 		}
 		// Declarations of one struct merge, so a new one needs no place in a
 		// struct that is already there.
-		added, err := parser.ParseFile(s.path, declaration(key)+" "+lit)
+		added, err := parser.ParseFile(s.path, declaration(name)+" "+lit)
 		if err != nil {
 			return nil, syntaxError(s.path, err)
 		}
@@ -203,32 +185,25 @@ func (s source) with(key Key, v value) (source, error) {
 	})
 }
 
-func declaration(key Key) string {
-	var b strings.Builder
-	if key.Store != "" {
-		b.WriteString(storesLabel + ": " + literal.String.Quote(key.Store) + ": ")
-	}
-	for i, label := range strings.Split(string(key.Field), ".") {
-		if i > 0 {
-			b.WriteByte(' ')
-		}
+func declaration(name Field) string {
+	labels := strings.Split(string(name), ".")
+	for i, label := range labels {
 		if strings.Contains(label, "-") {
-			label = literal.String.Quote(label)
+			labels[i] = literal.String.Quote(label)
 		}
-		b.WriteString(label + ":")
 	}
-	return b.String()
+	return strings.Join(labels, ": ") + ":"
 }
 
-// without returns s with no setting for key.
-func (s source) without(key Key) (source, error) {
-	if _, ok := s.settings[key]; !ok {
+// without returns s with no setting for name.
+func (s source) without(name Field) (source, error) {
+	if _, ok := s.settings[name]; !ok {
 		return s, nil
 	}
-	return s.edit(func(tree source) (map[Key]string, error) {
+	return s.edit(func(tree source) (map[Field]string, error) {
 		want := s.values()
-		delete(want, key)
-		at := tree.settings[key].place
+		delete(want, name)
+		at := tree.settings[name].place
 		i := slices.IndexFunc(*at.decls, func(d ast.Decl) bool { return d == ast.Decl(at.field) })
 		// The tree holds a field's comments on the field, even one that only
 		// follows it, so they take its place.
@@ -247,7 +222,7 @@ func (s source) without(key Key) (source, error) {
 
 // edit returns s as change leaves a copy of its tree. It refuses an edit whose
 // text does not hold the settings that change returns and every comment of s.
-func (s source) edit(change func(tree source) (map[Key]string, error)) (source, error) {
+func (s source) edit(change func(tree source) (map[Field]string, error)) (source, error) {
 	edited, err := s.tryEdit(change)
 	if err != nil {
 		return source{}, fault.CodeUnknown.New(fmt.Sprintf("cannot edit the config, which is unchanged: %v", err),
@@ -256,7 +231,7 @@ func (s source) edit(change func(tree source) (map[Key]string, error)) (source, 
 	return edited, nil
 }
 
-func (s source) tryEdit(change func(tree source) (map[Key]string, error)) (source, error) {
+func (s source) tryEdit(change func(tree source) (map[Field]string, error)) (source, error) {
 	tree, err := decode(s.path, s.text)
 	if err != nil {
 		return source{}, err
@@ -319,10 +294,10 @@ func commentLines(f *ast.File) []string {
 	return out
 }
 
-func (s source) values() map[Key]string {
-	out := make(map[Key]string, len(s.settings))
+func (s source) values() map[Field]string {
+	out := make(map[Field]string, len(s.settings))
 	for k, v := range s.settings {
-		out[k] = v.text
+		out[k] = v.Text
 	}
 	return out
 }

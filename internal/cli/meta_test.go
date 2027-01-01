@@ -45,7 +45,7 @@ func TestMetaGet(t *testing.T) {
 	want := "address\tacme:doc\nid\t" + id + "\ntitle\tThe doc\n" +
 		"created\tTIME\nchanged\tTIME\norder\tKEY\naliases\t\nmodified\tTIME\nauthor\tTest\n" +
 		"status\tdraft\nsummary\ttwo lines\ntags\tx,y\nrelated\t\n" +
-		"attachment\ta.txt,0,text/plain\nattachment\tb.svg,6,image/svg+xml\nrelated (incoming)\tacme:m,beta:z\n"
+		"attachment\ta.txt,0,text/plain\nattachment\tb.svg,6,image/svg+xml\nrelated (incoming)\tacme:m,document,From\nrelated (incoming)\tbeta:z,document,From\n"
 	got := l.run("meta", "get", "acme:doc")
 	if times(got.stdout) != want || got.stderr != "" || got.exit != 0 {
 		t.Errorf("meta get = %+v\nwant %q", got, want)
@@ -143,7 +143,7 @@ func TestMetaGetUnknownSchema(t *testing.T) {
 	hasNot(t, l.run("meta", "get", "acme:doc"), "incomplete:")
 	l.want("3\n", "", "meta", "get", "acme:doc", "zeta")
 
-	commitFile(l.machine, l.dirs["acme"], "config.cue", "name: 1\n")
+	commitFile(l.machine, l.dirs["acme"], "config.cue", documentConfig+"name: \"acme\"\nfields: 1\n")
 	const why = "incomplete: the schema of store acme is not known: STORE_CONFIG_INVALID: "
 	got := l.run("meta", "get", "acme:doc")
 	has(t, got, why)
@@ -159,21 +159,14 @@ func TestMetaGetUnknownSchema(t *testing.T) {
 	}
 }
 
+// Without a config.cue the store has no kind, so nothing in it is served.
 func TestMissingConfig(t *testing.T) {
 	t.Parallel()
 	l := newLibrary(t, "acme")
-	l.add("acme:doc", "# Doc\n", docstore.FieldValue{Field: "status", Value: "draft"})
+	l.add("acme:doc", "# Doc\n")
 	removeFile(l.machine, l.dirs["acme"], "config.cue")
-	for want, args := range map[string][]string{
-		"draft\n":      {"meta", "get", "acme:doc", "status"},
-		"\n":           {"meta", "get", "acme:doc", "nosuch"},
-		"Doc\tdraft\n": {"list", "--fields", "title,status"},
-	} {
-		got := l.run(args...)
-		has(t, got, "incomplete: the schema of store acme is not known: STORE_CONFIG_MISSING: ", "; fix: ")
-		if got.stdout != want || got.exit != 0 {
-			t.Errorf("kb %v = %+v, want %q", args, got, want)
-		}
+	for _, args := range [][]string{{"get", "acme:doc"}, {"meta", "get", "acme:doc"}, {"list"}, {"search", "doc"}, {"checkout", "acme:doc"}, {"create", "acme:new"}} {
+		has(t, l.fails("STORE_CONFIG_MISSING", 78, args...), "restore the store at acme/config.cue")
 	}
 }
 
@@ -208,11 +201,11 @@ func TestMetaGetPartial(t *testing.T) {
 	t.Parallel()
 	st := hostedStore("acme")
 	m := docstore.Metadata{
-		Attachments:  []docstore.AttachmentInfo{{Name: "a.png", MediaType: "image/png"}},
-		BackLinks:    []docstore.BackLinks{{Field: "related", Documents: []docstore.DocumentRef{{ID: "bcdefghjkm"}}}},
-		BackLinksErr: errors.New("index store beta: damaged"),
-		Live:         &docstore.LiveCheckout{Path: "/agents/doc.md"},
-		LiveErr:      errors.New("no answer"),
+		Attachments: []docstore.AttachmentInfo{{Name: "a.png", MediaType: "image/png"}},
+		BackLinks:   []docstore.BackLinks{{Field: "related", Documents: []docstore.DocumentRef{{ID: "bcdefghjkm", Kind: "document", Title: "One, two"}}}},
+		LinksErr:    errors.New("index store beta: damaged"),
+		Live:        &docstore.LiveCheckout{Path: "/agents/doc.md"},
+		LiveErr:     errors.New("no answer"),
 	}
 	m.Store, m.Document = st, &docstore.Document{Store: st, ID: "abcdefghjk"}
 	k := newMachine(t)
@@ -220,7 +213,7 @@ func TestMetaGetPartial(t *testing.T) {
 	got := k.run("meta", "get", "abcdefghjk")
 	has(t, got, "incomplete: links from some stores may be missing: index store beta: damaged\n",
 		"live_checkout: the document is being edited at /agents/doc.md", "is not known: no answer\n")
-	if !strings.HasSuffix(got.stdout, "attachment\ta.png,,image/png\nrelated (incoming)\tbcdefghjkm\n") || got.exit != 0 {
+	if !strings.HasSuffix(got.stdout, "attachment\ta.png,,image/png\nrelated (incoming)\tbcdefghjkm,document,One, two\n") || got.exit != 0 {
 		t.Errorf("meta get = %+v", got)
 	}
 	hasNot(t, k.run("meta", "get", "abcdefghjk", "title"), "links from")

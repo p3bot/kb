@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -34,11 +35,6 @@ func TestSettings(t *testing.T) {
 	if got.LockAgeWarning == nil || *got.LockAgeWarning != 0 {
 		t.Errorf("lock age warning = %v, want a zero that is set", got.LockAgeWarning)
 	}
-	acme := got.Stores["acme"]
-	if acme.SyncTTL == nil || *acme.SyncTTL != time.Hour || acme.Identity != (gitcli.Identity{Email: "grant@acme.example"}) || !acme.ReadOnly {
-		t.Errorf("acme = %+v", acme)
-	}
-
 	unset := Config{}.Settings()
 	if unset.SyncTTL != nil || unset.LockAgeWarning != nil {
 		t.Errorf("unset durations = %v and %v, want nil", unset.SyncTTL, unset.LockAgeWarning)
@@ -86,7 +82,7 @@ func noGit(t *testing.T) GlobalIdentity {
 func TestSetKeepsMode(t *testing.T) {
 	t.Parallel()
 	f := testFile(t, "")
-	if _, err := f.Set(context.Background(), Key{Field: SyncTTL}, "1m", nil); err != nil {
+	if _, err := f.Set(context.Background(), SyncTTL, "1m"); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(f.Path)
@@ -119,7 +115,7 @@ func TestSetReportsAFailedWrite(t *testing.T) {
 	if err := os.WriteFile(filepath.Dir(f.Path), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	change, err := f.Set(context.Background(), Key{Field: SyncTTL}, "1m", nil)
+	change, err := f.Set(context.Background(), SyncTTL, "1m")
 	if change != nil {
 		t.Errorf("change = %+v, want none", change)
 	}
@@ -144,7 +140,7 @@ func TestSetReportsASaveThatMayNotLast(t *testing.T) {
 		}
 	})
 	f := File{Path: filepath.Join(dir, "config.cue"), Lock: filepath.Join(t.TempDir(), "config.lock")}
-	change, err := f.Set(context.Background(), Key{Field: SyncTTL}, "1m", nil)
+	change, err := f.Set(context.Background(), SyncTTL, "1m")
 	if !errors.Is(err, atomicfile.ErrNotDurable) {
 		t.Fatalf("error = %v, want one that is ErrNotDurable", err)
 	}
@@ -161,24 +157,57 @@ func TestSetReportsASaveThatMayNotLast(t *testing.T) {
 
 func TestUnsetReadsGitOnlyWhenNeeded(t *testing.T) {
 	t.Parallel()
-	acme := []docstore.Store{{Key: "acme-1", Name: "acme", AddressName: "acme"}}
-	machine := "author: name: \"Machine\"\n"
-	f := testFile(t, machine+"stores: acme: author: name: \"Acme\"\n")
-	change, err := f.Unset(context.Background(), Key{Store: "acme", Field: AuthorName}, acme, noGit(t))
+	const machine = "author: name: \"Machine\"\n"
+	f := testFile(t, machine+"\"sync-ttl\": \"1h\"\n")
+	change, err := f.Unset(context.Background(), SyncTTL, noGit(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if change.Value != "Machine" || change.Previous != "Acme" {
+	if change.Value != defaultSyncTTL || change.Previous != "1h" {
 		t.Errorf("change = %+v", change)
 	}
 
 	cause := errors.New("git is broken")
 	broken := func(context.Context) (gitcli.Identity, error) { return gitcli.Identity{}, cause }
-	change, err = f.Unset(context.Background(), Key{Field: AuthorName}, nil, broken)
+	change, err = f.Unset(context.Background(), AuthorName, broken)
 	if change != nil || !errors.Is(err, cause) {
 		t.Errorf("change = %v, error = %v, want only git's error", change, err)
 	}
 	if got := fileText(t, f); got != machine {
 		t.Errorf("config = %q, want it unchanged", got)
+	}
+}
+
+func TestInForce(t *testing.T) {
+	t.Parallel()
+	s, err := decode("config.cue", []byte("author: name: \"Saved\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := func(context.Context) (gitcli.Identity, error) {
+		return gitcli.Identity{Name: "Git", Email: "git@example.com"}, nil
+	}
+	for field, want := range map[Field]string{AuthorName: "Saved", AuthorEmail: "git@example.com", SyncTTL: "5m", LockAgeWarning: "24h"} {
+		if got, err := (Config{source: s}).InForce(context.Background(), field, git); err != nil || got != want {
+			t.Errorf("%s = %q, %v, want %q", field, got, err, want)
+		}
+	}
+}
+
+// The settings of a store were kept here once, and only the user can say which
+// still hold.
+func TestStoreSettingsAreRefused(t *testing.T) {
+	t.Parallel()
+	for _, text := range []string{"stores: acme: readonly: true\n", "stores: {}\n", "author: name: \"G\"\n\"stores\": acme: {}\n"} {
+		f := testFile(t, text)
+		_, err := f.Load()
+		p := fault.Payload(err)
+		if p == nil || p.Code != "CONFIG_INVALID" || !strings.Contains(p.Message, "stores") ||
+			!strings.Contains(p.Fix, "remove the stores field from "+f.Path) || !strings.Contains(p.Fix, "kb config set stores.<name>.<setting> <value>") {
+			t.Errorf("%q: payload = %+v", text, p)
+		}
+		if _, err := f.Set(context.Background(), SyncTTL, "1m"); err == nil || fileText(t, f) != text {
+			t.Errorf("%q was edited", text)
+		}
 	}
 }

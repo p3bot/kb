@@ -2,9 +2,16 @@ package cli
 
 import (
 	"context"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/p3bot/x/clikit/duration"
+	"github.com/p3bot/x/clikit/fault"
+	"github.com/p3bot/x/doc/docaddress"
 	"github.com/p3bot/x/doc/docstore"
 	"github.com/p3bot/x/git/gitcli"
 
@@ -12,8 +19,9 @@ import (
 	"github.com/p3bot/kb/internal/render"
 )
 
-const configLong = `Read and change kb's settings on this machine, kept in config.cue in kb's
-config directory.
+const configLong = `Read and change settings on this machine. Those of the whole machine are kb's own,
+kept in config.cue in kb's config directory. Those of one store are kept with the
+store, and every tool that shares the store obeys them.
 
 Keys:
   author.name, author.email   the author of every commit; unset uses the global
@@ -25,7 +33,10 @@ Keys:
   stores.<name>.<key>         sync-ttl, author.name, or author.email for one
                               store, by its name or alias
   stores.<name>.readonly      true refuses every write to the store from this
-                              machine; default false`
+                              machine; default false
+
+A store must be registered before a setting can be saved for it. Its settings stay
+with it when its alias changes, and kb store forget removes them.`
 
 func (a *app) newConfigCmd() *cobra.Command {
 	cmd := group("config", "Read and change this machine's settings", `  kb config get
@@ -33,9 +44,11 @@ func (a *app) newConfigCmd() *cobra.Command {
   kb config set stores.acme.sync-ttl 1m`,
 		&cobra.Command{
 			Use:   "get [<key>]",
-			Short: "Print a saved setting, or the whole config",
+			Short: "Print a saved setting, or kb's own config",
 			Long: `Print the saved value of a key, or an empty line when none is saved. With no
-key, print the config file.`,
+key, print kb's own config file, which has the settings of the whole machine alone.
+Read one setting of a store with kb config get stores.<name>.<key>. What applies to
+the store, saved or not, is in kb store get <store>.`,
 			Example: `  kb config get
   kb config get sync-ttl
   kb config get stores.acme.readonly`,
@@ -45,7 +58,8 @@ key, print the config file.`,
 		&cobra.Command{
 			Use:   "set <key> <value>",
 			Short: "Save a setting",
-			Long:  `Save a setting and print its new value. The previous value is a notice on stderr.`,
+			Long: `Save a setting and print its new value. The previous value is a notice on stderr.
+A store must be registered before a setting can be saved for it.`,
 			Example: `  kb config set author.email me@example.com
   kb config set lock-age-warning 48h
   kb config set stores.acme.readonly true`,
@@ -69,109 +83,212 @@ notice on stderr.`,
 
 func (a *app) configGet(ctx context.Context, args []string) (reply, error) {
 	if len(args) == 0 {
-		layout, err := a.layout()
-		if err != nil {
-			return reply{}, err
-		}
-		cfg, err := a.loadConfig(configFile(layout))
+		_, cfg, err := a.config()
 		if err != nil {
 			return reply{}, err
 		}
 		return reply{out: render.Raw(cfg.Text())}, nil
 	}
-	s, err := a.setting(ctx, args[0])
+	key, err := parseKey(args[0])
 	if err != nil {
 		return reply{}, err
 	}
-	return reply{out: render.Value(s.config.Get(s.key, s.stores))}, nil
+	if key.store == "" {
+		_, cfg, err := a.config()
+		if err != nil {
+			return reply{}, err
+		}
+		return reply{out: render.Value(cfg.Get(key.field))}, nil
+	}
+	opened, err := a.openStores()
+	if err != nil {
+		return reply{}, err
+	}
+	saved, err := opened.ReadSettings(ctx, key.store)
+	if err != nil {
+		return reply{}, err
+	}
+	return reply{out: render.Value(storeSetting(saved, key.field))}, nil
 }
 
 func (a *app) configSet(ctx context.Context, args []string) (reply, error) {
-	s, err := a.setting(ctx, args[0])
+	key, err := parseKey(args[0])
 	if err != nil {
 		return reply{}, err
 	}
-	change, err := s.file.Set(ctx, s.key, args[1], s.stores)
-	if change == nil {
+	if key.store == "" {
+		file, _, err := a.config()
+		if err != nil {
+			return reply{}, err
+		}
+		change, err := file.Set(ctx, key.field, args[1])
+		if change == nil {
+			return reply{}, err
+		}
+		return changed(key, change.Value, change.Previous), err
+	}
+	change, err := key.change(args[1])
+	if err != nil {
 		return reply{}, err
 	}
-	return a.changed(*change, s.key), err
+	opened, err := a.openStores()
+	if err != nil {
+		return reply{}, err
+	}
+	done, err := resultOrNone(opened.ChangeSettings(ctx, key.store, change))
+	if done == nil {
+		return reply{}, err
+	}
+	return changed(key, storeSetting(done.After, key.field), storeSetting(done.Before, key.field)), err
 }
 
 func (a *app) configUnset(ctx context.Context, args []string) (reply, error) {
-	s, err := a.setting(ctx, args[0])
+	key, err := parseKey(args[0])
 	if err != nil {
 		return reply{}, err
 	}
-	change, err := s.file.Unset(ctx, s.key, s.stores, a.globalIdentity)
-	if change == nil {
+	file, cfg, err := a.config()
+	if err != nil {
 		return reply{}, err
 	}
-	// An unset leaves nothing saved, so it never says where the key is saved.
-	return a.changed(*change, change.Key), err
-}
-
-// setting is a key a user gave, with what it takes to read or change it.
-type setting struct {
-	key    config.Key
-	file   config.File
-	config config.Config
-	// stores is every registered store, or nil for a key of the machine.
-	stores []docstore.Store
-}
-
-func (a *app) setting(ctx context.Context, given string) (setting, error) {
-	key, err := config.ParseKey(given)
+	if key.store == "" {
+		change, err := file.Unset(ctx, key.field, a.globalIdentity)
+		if change == nil {
+			return reply{}, err
+		}
+		return changed(key, change.Value, change.Previous), err
+	}
+	now := "false"
+	if key.field != readOnly {
+		// A value that cannot be read must stop the command before the change.
+		if now, err = cfg.InForce(ctx, key.field, a.globalIdentity); err != nil {
+			return reply{}, err
+		}
+	}
+	opened, err := a.openStores()
 	if err != nil {
-		return setting{}, err
+		return reply{}, err
 	}
-	layout, err := a.layout()
-	if err != nil {
-		return setting{}, err
+	done, err := resultOrNone(opened.ChangeSettings(ctx, key.store, func(s *docstore.StoreSettings) { clearStoreSetting(s, key.field) }))
+	if done == nil {
+		return reply{}, err
 	}
-	s := setting{key: key, file: configFile(layout)}
-	if s.config, err = a.loadConfig(s.file); err != nil {
-		return setting{}, err
-	}
-	if key.Store == "" {
-		// Such a key works even beside a registry that cannot be read.
-		return s, nil
-	}
-	opened, err := a.open(layout, s.config.Settings())
-	if err != nil {
-		return setting{}, err
-	}
-	if s.stores, err = registered(ctx, opened); err != nil {
-		return setting{}, err
-	}
-	return s, nil
+	return changed(key, now, storeSetting(done.Before, key.field)), err
 }
 
-func (a *app) loadConfig(file config.File) (config.Config, error) {
-	cfg, err := file.Load()
-	a.log.Debug("config read", "file", file.Path, "valid", err == nil)
-	return cfg, err
+// changed is the reply for a change of key to value.
+func changed(key configKey, value, previous string) reply {
+	was := "had no value"
+	if previous != "" {
+		was = "was " + previous
+	}
+	return reply{out: render.Value(value), notices: []render.Notice{render.Noticef(render.TokenSettings, "%s %s", key, was)}}
 }
 
-// changed is the reply for a change to the key given.
-func (a *app) changed(c config.Change, given config.Key) reply {
-	a.log.Debug("config key resolved", "given", given.String(), "saved", c.Key.String())
-	var notices []render.Notice
-	if c.Previous == "" {
-		notices = append(notices, render.Noticef(render.TokenSettings, "%s had no value", c.Key))
-	} else {
-		notices = append(notices, render.Noticef(render.TokenSettings, "%s was %s", c.Key, c.Previous))
+// readOnly is the one setting of a store that the whole machine does not have.
+const readOnly config.Field = "readonly"
+
+func storeFields() []config.Field {
+	return []config.Field{config.SyncTTL, config.AuthorName, config.AuthorEmail, readOnly}
+}
+
+// configKey names one setting: field for the whole machine when store is empty,
+// else for the store of that name or alias.
+type configKey struct {
+	store string
+	field config.Field
+}
+
+// String returns the key as a user writes it.
+func (k configKey) String() string {
+	if k.store == "" {
+		return string(k.field)
 	}
-	if given != c.Key {
-		notices = append(notices, render.Noticef(render.TokenSettings, "%s saved as %s", given, c.Key))
+	return "stores." + k.store + "." + string(k.field)
+}
+
+// parseKey returns the key that text names. A key that is not accepted is
+// NOT_FOUND, and one with a malformed store name is INVALID_ARGUMENT.
+func parseKey(text string) (configKey, error) {
+	key, fields := configKey{field: config.Field(text)}, config.Fields()
+	if rest, ok := strings.CutPrefix(text, "stores."); ok {
+		store, field, _ := strings.Cut(rest, ".")
+		key, fields = configKey{store: store, field: config.Field(field)}, storeFields()
 	}
-	if c.Shared != nil {
-		notices = append(notices, render.Noticef(render.TokenSettings, "%s still applies %s", c.Shared.Key, c.Shared.Value))
+	if !slices.Contains(fields, key.field) {
+		var accepted []string
+		for _, f := range config.Fields() {
+			accepted = append(accepted, string(f))
+		}
+		for _, f := range storeFields() {
+			accepted = append(accepted, configKey{store: "<name>", field: f}.String())
+		}
+		return configKey{}, fault.CodeNotFound.New(fmt.Sprintf("no config key is named %q", text),
+			"use one of the accepted keys, with a store's name or alias in place of <name>").WithValidValues(accepted...)
 	}
-	if c.Unregistered {
-		notices = append(notices, render.Noticef(render.TokenSettings, "no store is registered as %s; no registered store changes", c.Key.Store))
+	if strings.HasPrefix(text, "stores.") {
+		if err := docaddress.CheckStoreName(key.store); err != nil {
+			return configKey{}, fault.CodeInvalidArgument.New(fmt.Sprintf("the store name in %q is not valid: %v", text, err),
+				fmt.Sprintf("use lowercase letters and digits in hyphen-separated words, 1 to %d characters", docaddress.StoreNameMax)).WithCause(err)
+		}
 	}
-	return reply{out: render.Value(c.Value), notices: notices}
+	return key, nil
+}
+
+// change returns what sets the key of a store to the value that text is.
+func (k configKey) change(text string) (func(*docstore.StoreSettings), error) {
+	if k.field == readOnly {
+		if text != "true" && text != "false" {
+			return nil, fault.CodeInvalidArgument.New(fmt.Sprintf("invalid value for %s: the value is not true or false", k),
+				"give true or false").WithValidValues("true", "false")
+		}
+		on := text == "true"
+		return func(s *docstore.StoreSettings) { s.ReadOnly = &on }, nil
+	}
+	v, err := k.field.Parse(k.String(), text)
+	if err != nil {
+		return nil, err
+	}
+	return func(s *docstore.StoreSettings) {
+		switch k.field {
+		case config.SyncTTL:
+			s.SyncTTL = &v.Age
+		case config.AuthorName:
+			s.Identity.Name = v.Text
+		case config.AuthorEmail:
+			s.Identity.Email = v.Text
+		case config.LockAgeWarning, readOnly:
+		}
+	}, nil
+}
+
+func clearStoreSetting(s *docstore.StoreSettings, f config.Field) {
+	switch f {
+	case config.SyncTTL:
+		s.SyncTTL = nil
+	case config.AuthorName:
+		s.Identity.Name = ""
+	case config.AuthorEmail:
+		s.Identity.Email = ""
+	case readOnly:
+		s.ReadOnly = nil
+	case config.LockAgeWarning:
+	}
+}
+
+// storeSetting returns the saved value of f, or "" when none is.
+func storeSetting(s docstore.StoreSettings, f config.Field) string {
+	switch {
+	case f == config.SyncTTL && s.SyncTTL != nil:
+		return duration.Format(*s.SyncTTL)
+	case f == config.AuthorName:
+		return s.Identity.Name
+	case f == config.AuthorEmail:
+		return s.Identity.Email
+	case f == readOnly && s.ReadOnly != nil:
+		return strconv.FormatBool(*s.ReadOnly)
+	}
+	return ""
 }
 
 func (a *app) globalIdentity(ctx context.Context) (gitcli.Identity, error) {

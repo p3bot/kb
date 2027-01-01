@@ -40,7 +40,7 @@ func (l *library) refused(path, code string, exit int) result {
 func (l *library) setRow(store, id, from, to string) {
 	l.t.Helper()
 	file := must(docformat.RowPath(id))(l.t)
-	row := gitIn(l.machine, l.dirs[store])("", "show", "HEAD:.docstore/"+file)
+	row := l.show(store, file)
 	if !strings.Contains(row, from) {
 		l.t.Fatalf("row %q has no %q", row, from)
 	}

@@ -167,13 +167,19 @@ func (m *machine) docstore() *docstore.Stores { return m.docstoreAt(time.Now) }
 
 func (m *machine) docstoreAt(now func() time.Time) *docstore.Stores {
 	m.t.Helper()
+	return m.docstoreOf(documentKind(), now)
+}
+
+// docstoreOf is the stores of this machine as the tool for a kind has them.
+func (m *machine) docstoreOf(kind docstore.Kind, now func() time.Time) *docstore.Stores {
+	m.t.Helper()
 	sys := m.system(nil, nil)
 	layout, err := newApp(sys).layout()
 	if err != nil {
 		m.t.Fatal(err)
 	}
 	s, err := docstore.New(docstore.Options{
-		Layout: layout, Git: sys.host.GitEnv(), Host: "test", Now: now,
+		Layout: layout, Kind: kind, Git: sys.host.GitEnv(), Host: "test", Now: now,
 		Settings: docstore.Settings{Identity: gitcli.Identity{Name: "Test", Email: "test@example.com"}},
 	})
 	if err != nil {

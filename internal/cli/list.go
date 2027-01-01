@@ -60,7 +60,7 @@ func (a *app) newListCmd() *cobra.Command {
 		Short: "List the documents of a directory",
 		Long: `List a directory's subdirectories, each ending in /, then its documents in their
 order, as tab-separated values with no header. With no argument, list the top
-of every store.
+of every store of documents.
 
 A directory exists while it holds a document at any depth; any other is
 NOT_FOUND. The top of an empty store lists nothing.
@@ -92,8 +92,8 @@ func (a *app) newSearchCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "search <terms>...",
 		Short: "Search the text of documents",
-		Long: `Search documents for every one of the words given, best match first, as
-tab-separated values with no header. The words are plain text, with no query
+		Long: `Search the stores of documents for every one of the words given, best match
+first, as tab-separated values with no header. The words are plain text, with no query
 operators.
 
 ` + listingHelp,
@@ -163,6 +163,7 @@ func (a *app) search(ctx context.Context, req docstore.SearchRequest, flags list
 
 // listing is the reply for a page of cover's documents, or for err.
 func (r *reading) listing(ctx context.Context, page docstore.Page[docstore.Entry], err error, fields, cover []string) (reply, error) {
+	r.ownKind = true
 	r.add(page.Notices)
 	if hasCode(err, fault.CodeCursorInvalid) {
 		err = withFix(err, "run the same command without --next")
@@ -193,8 +194,14 @@ func (r *reading) listing(ctx context.Context, page docstore.Page[docstore.Entry
 	}, nil, cover)
 }
 
+// leftOut reports whether the read answered without st.
+func (r *reading) leftOut(st docstore.Store) bool {
+	return slices.ContainsFunc(r.found, func(n docstore.Notice) bool { return n.LeftOut && n.Store.Key == st.Key })
+}
+
 // columns returns the fields to print. The schemas of the stores are read only
-// for a name that is not fixed.
+// for a name that is not fixed. A store that was left out has no rows, so the fields
+// it may declare do not count.
 func (r *reading) columns(ctx context.Context, requested, cover []string) (output.Selection, []render.Notice, error) {
 	accepted := slices.Concat(documentFields, builtinFields)
 	unknown := func() []string {
@@ -213,6 +220,9 @@ func (r *reading) columns(ctx context.Context, requested, cover []string) (outpu
 			return output.Selection{}, nil, err
 		}
 		for _, st := range read {
+			if r.leftOut(st) {
+				continue
+			}
 			schema, unusable, err := r.schema(ctx, st.AddressName)
 			if err != nil {
 				return output.Selection{}, nil, err

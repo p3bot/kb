@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,6 +39,7 @@ func TestConfigUnsetAuthor(t *testing.T) {
 	m.want("Grant\n", "settings: author.name had no value\n", "config", "set", "author.name", "Grant")
 	m.want("Included\n", "settings: author.name was Grant\n", "config", "unset", "author.name")
 	m.want("\n", "settings: author.email had no value\n", "config", "unset", "author.email")
+	m.store("")
 	m.want("Included\n", "settings: stores.acme.author.name had no value\n", "config", "unset", "stores.acme.author.name")
 
 	m.want("Grant\n", "settings: author.name had no value\n", "config", "set", "author.name", "Grant")
@@ -99,93 +101,111 @@ func TestConfigWithoutHome(t *testing.T) {
 
 func TestConfigKeyOfUnknownStore(t *testing.T) {
 	t.Parallel()
-	m := newMachine(t)
-	const unknown = "settings: no store is registered as later; no registered store changes\n"
-	m.want("true\n", "settings: stores.later.readonly had no value\n"+unknown, "config", "set", "stores.later.readonly", "true")
-	m.want("true\n", "", "config", "get", "stores.later.readonly")
-	m.want("false\n", "settings: stores.later.readonly was true\n", "config", "unset", "stores.later.readonly")
-
-	m.store("work")
-	m.want("true\n", "settings: stores.later.readonly had no value\n"+unknown, "config", "set", "stores.later.readonly", "true")
-}
-
-func TestConfigOneStore(t *testing.T) {
-	t.Parallel()
-	m := newMachine(t)
-	m.store("work")
-	m.want("1h\n", "settings: stores.acme.sync-ttl had no value\nsettings: stores.work.sync-ttl saved as stores.acme.sync-ttl\n",
-		"config", "set", "stores.work.sync-ttl", "1h")
-	if got, want := m.config(), "stores: \"acme\": \"sync-ttl\": \"1h\"\n"; got != want {
-		t.Errorf("config = %q, want %q", got, want)
+	m := newAuthor(t)
+	before := m.config()
+	for _, args := range [][]string{{"get", "stores.later.readonly"}, {"set", "stores.later.readonly", "true"}, {"unset", "stores.later.readonly"}} {
+		has(t, m.fails("NOT_FOUND", 3, append([]string{"config"}, args...)...), "later", "Fix:  run kb store list ")
 	}
-	m.want("1h\n", "", "config", "get", "stores.work.sync-ttl")
-	m.want("1h\n", "", "config", "get", "stores.acme.sync-ttl")
-	m.want("1h\n", "settings: stores.acme.sync-ttl was 1h\n", "config", "set", "stores.acme.sync-ttl", "1h")
-
-	m.want("0\n", "settings: sync-ttl had no value\n", "config", "set", "sync-ttl", "0")
-	m.want("0\n", "settings: stores.acme.sync-ttl was 1h\n", "config", "unset", "stores.work.sync-ttl")
-}
-
-// A setting can be left under an alias from when the store's name was shared.
-func TestConfigLeftoverAliasKey(t *testing.T) {
-	t.Parallel()
-	const left = "stores: work: readonly: true\nstores: acme: readonly: false\n"
-	m := newMachine(t)
-	m.store("work")
-	m.writeConfig(left)
-	m.want("true\n", "", "config", "get", "stores.acme.readonly")
-	m.want("false\n", "settings: stores.acme.readonly was true\nsettings: stores.work.readonly saved as stores.acme.readonly\n",
-		"config", "set", "stores.work.readonly", "false")
-	if got, want := m.config(), "stores: acme: readonly: false\n"; got != want {
-		t.Errorf("config = %q, want %q", got, want)
-	}
-
-	m.writeConfig(left)
-	m.want("false\n", "settings: stores.acme.readonly was true\n", "config", "unset", "stores.acme.readonly")
-	if got := m.config(); got != "" {
-		t.Errorf("config = %q, want both copies gone", got)
+	if m.config() != before {
+		t.Errorf("config = %q, want it unchanged", m.config())
 	}
 }
 
-func TestConfigOneOfTwoAliased(t *testing.T) {
+func TestConfigOfAStore(t *testing.T) {
 	t.Parallel()
-	m := newMachine(t)
-	m.store("")
+	m := newAuthor(t)
 	m.store("work")
-	m.want("2m\n", "settings: stores.work.sync-ttl had no value\n", "config", "set", "stores.work.sync-ttl", "2m")
-	m.want("true\n", "settings: stores.acme.readonly had no value\n", "config", "set", "stores.acme.readonly", "true")
-	m.want("true\n", "", "config", "get", "stores.acme.readonly")
-	m.want("\n", "", "config", "get", "stores.work.readonly")
+	before := m.config()
 	m.want("\n", "", "config", "get", "stores.acme.sync-ttl")
-	m.want("5m\n", "settings: stores.work.sync-ttl was 2m\n", "config", "unset", "stores.work.sync-ttl")
-	m.want("false\n", "settings: stores.work.readonly had no value\n", "config", "unset", "stores.work.readonly")
+	m.want("1h\n", "settings: stores.work.sync-ttl had no value\n", "config", "set", "stores.work.sync-ttl", "1h")
+	for _, name := range []string{"work", "acme"} {
+		m.want("1h\n", "", "config", "get", "stores."+name+".sync-ttl")
+	}
+	m.want("2h\n", "settings: stores.acme.sync-ttl was 1h\n", "config", "set", "stores.acme.sync-ttl", "120m")
+	m.want("2h\n", "settings: stores.acme.sync-ttl was 2h\n", "config", "set", "stores.acme.sync-ttl", "2h")
+	if m.config() != before || m.run("config", "get").stdout != before {
+		t.Errorf("config = %q, want nothing of a store in it", m.config())
+	}
+
+	// What then applies is the setting of the whole machine.
+	m.want("0\n", "settings: sync-ttl had no value\n", "config", "set", "sync-ttl", "0")
+	m.want("0\n", "settings: stores.work.sync-ttl was 2h\n", "config", "unset", "stores.work.sync-ttl")
+	m.want("Ada\n", "settings: stores.acme.author.name had no value\n", "config", "set", "stores.acme.author.name", "Ada")
+	m.want("Test\n", "settings: stores.acme.author.name was Ada\n", "config", "unset", "stores.acme.author.name")
+	m.want("a@example.com\n", "settings: stores.acme.author.email had no value\n", "config", "set", "stores.acme.author.email", "a@example.com")
+	m.want("a@example.com\n", "", "config", "get", "stores.acme.author.email")
+	m.want("test@example.com\n", "settings: stores.acme.author.email was a@example.com\n", "config", "unset", "stores.acme.author.email")
+	m.want("false\n", "settings: stores.acme.readonly had no value\n", "config", "set", "stores.acme.readonly", "false")
+	m.want("false\n", "", "config", "get", "stores.acme.readonly")
+	m.want("false\n", "settings: stores.acme.readonly was false\n", "config", "unset", "stores.acme.readonly")
+	m.want("\n", "", "config", "get", "stores.acme.readonly")
 }
 
-func TestConfigBothAliased(t *testing.T) {
+// The name of two stores names neither when both have an alias.
+func TestConfigOfASharedName(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	m.store("home")
 	m.store("work")
-	const shared = "stores: acme: readonly: true\n"
-	m.writeConfig(shared)
-
-	got := m.fails("AMBIGUOUS", 2, "config", "set", "stores.acme.readonly", "false")
+	got := m.fails("AMBIGUOUS", 2, "config", "set", "stores.acme.readonly", "true")
 	if !strings.Contains(got.stderr, "Accepted: home, work") && !strings.Contains(got.stderr, "Accepted: work, home") {
 		t.Errorf("stderr %q does not list the aliases", got.stderr)
 	}
-	if m.config() != shared {
+	m.want("true\n", "settings: stores.work.readonly had no value\n", "config", "set", "stores.work.readonly", "true")
+	m.want("\n", "", "config", "get", "stores.home.readonly")
+}
+
+func TestConfigOfAStoreOfAnotherKind(t *testing.T) {
+	t.Parallel()
+	l := newLibrary(t)
+	l.other("p3tk", ticketKind())
+	l.want("true\n", "settings: stores.p3tk.readonly had no value\n", "config", "set", "stores.p3tk.readonly", "true")
+	l.want("true\n", "", "config", "get", "stores.p3tk.readonly")
+	if got := l.run("store", "get", "p3tk"); !strings.Contains(got.stdout, "read-only on this machine\ttrue\n") || got.exit != 0 {
+		t.Errorf("store get = %+v", got)
+	}
+}
+
+// A store keeps its settings when its alias changes, and loses them when it is
+// forgotten.
+func TestStoreSettingsLifetime(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.store("")
+	m.run("config", "set", "stores.acme.sync-ttl", "1h")
+	m.want("acme\n", "", "store", "alias", "acme", "pb")
+	m.want("1h\n", "", "config", "get", "stores.pb.sync-ttl")
+	m.want("acme\n", "alias: pb was cleared\n", "store", "alias", "acme", "--clear")
+	m.want("1h\n", "", "config", "get", "stores.acme.sync-ttl")
+	hasNot(t, m.run("store", "forget", "acme", "--force"), "settings:")
+	m.store("")
+	m.want("\n", "", "config", "get", "stores.acme.sync-ttl")
+}
+
+// A change that landed is told with the error that came after it.
+func TestConfigSetThenFailed(t *testing.T) {
+	t.Parallel()
+	on := true
+	done := docstore.ChangedSettings{Store: hostedStore("acme"), After: docstore.StoreSettings{ReadOnly: &on}}
+	got := withStub(t, stub{settings: done, err: carried(errors.New("disk full"), done)}).run("config", "set", "stores.acme.readonly", "true")
+	if got.stdout != "true\n" || got.exit != 1 {
+		t.Errorf("config set = %+v", got)
+	}
+	has(t, got, "settings: stores.acme.readonly had no value\n", "Error: disk full")
+	withStub(t, stub{err: errors.New("disk full")}).fails("UNKNOWN", 1, "config", "unset", "stores.acme.readonly")
+}
+
+func TestConfigHoldsNoStoreSettings(t *testing.T) {
+	t.Parallel()
+	const text = "stores: acme: readonly: true\n"
+	m := newMachine(t)
+	m.writeConfig(text)
+	for _, args := range [][]string{{"config", "get"}, {"config", "get", "stores.acme.readonly"}, {"store", "list"}, {"list"}} {
+		has(t, m.fails("CONFIG_INVALID", 78, args...), "remove the stores field from "+m.configPath(), "kb config set stores.<name>.<setting> <value>")
+	}
+	if m.config() != text {
 		t.Errorf("config = %q, want it unchanged", m.config())
 	}
-
-	still := "settings: stores.acme.readonly still applies true\n"
-	m.want("false\n", "settings: stores.work.readonly had no value\n"+still, "config", "set", "stores.work.readonly", "false")
-	m.want("true\n", "", "config", "get", "stores.work.readonly")
-	m.want("true\n", "settings: stores.work.readonly was false\n"+still, "config", "unset", "stores.work.readonly")
-	m.want("true\n", "", "config", "get", "stores.acme.readonly")
-	m.want("false\n", "settings: stores.acme.readonly was true\n", "config", "unset", "stores.acme.readonly")
-	m.want("1h\n", "settings: stores.home.sync-ttl had no value\n", "config", "set", "stores.home.sync-ttl", "1h")
-	m.want("5m\n", "settings: stores.acme.sync-ttl had no value\n", "config", "unset", "stores.acme.sync-ttl")
-	m.want("1h\n", "", "config", "get", "stores.home.sync-ttl")
 }
 
 // The settings kb saves reach docstore, which refuses a write to a store that is

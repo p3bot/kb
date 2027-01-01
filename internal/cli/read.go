@@ -18,7 +18,6 @@ import (
 	"github.com/p3bot/x/doc/docstore"
 	"github.com/p3bot/x/git/gitcli"
 
-	"github.com/p3bot/kb/internal/config"
 	"github.com/p3bot/kb/internal/render"
 )
 
@@ -65,7 +64,7 @@ func (a *app) get(ctx context.Context, args []string, refresh bool) (reply, erro
 		found, _ := resultOf(file, err)
 		r.add(found.Notices)
 		if err != nil {
-			return r.finish(ctx, reply{}, err, cover)
+			return r.finish(ctx, reply{}, otherTool(err), cover)
 		}
 		return r.finish(ctx, reply{out: render.Value(file.Path), notices: r.document(file.Resolution, file.Live, nil)}, nil, cover)
 	}
@@ -73,7 +72,7 @@ func (a *app) get(ctx context.Context, args []string, refresh bool) (reply, erro
 	found, _ := resultOf(content, err)
 	r.add(found.Notices)
 	if err != nil {
-		return r.finish(ctx, reply{}, err, cover)
+		return r.finish(ctx, reply{}, otherTool(err), cover)
 	}
 	return r.finish(ctx, reply{out: render.Raw(content.Body), notices: r.document(content.Resolution, content.Live, nil)}, nil, cover)
 }
@@ -177,6 +176,9 @@ type reading struct {
 	// has already covered, which does not try to sync it again.
 	settled func() (stores, error)
 	refresh bool
+	// ownKind reports that a command that names no store passes over those of other
+	// kinds.
+	ownKind bool
 	// found holds one notice for each store.
 	found []docstore.Notice
 	// named is the stores of the addresses that the command prints.
@@ -186,38 +188,22 @@ type reading struct {
 // openReading opens the stores for a command on documents. With refresh the command's first call
 // syncs every store that it covers.
 func (a *app) openReading(refresh bool) (*reading, error) {
-	layout, err := a.layout()
+	_, cfg, err := a.config()
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := a.loadConfig(configFile(layout))
-	if err != nil {
-		return nil, err
-	}
-	settings := cfg.Settings()
+	var syncTTL *time.Duration
 	if refresh {
-		settings = withSyncTTL(settings, 0)
+		syncTTL = new(time.Duration(0))
 	}
-	opened, err := a.open(layout, settings)
+	opened, err := a.open(cfg.Settings(), syncTTL)
 	if err != nil {
 		return nil, err
 	}
 	settled := sync.OnceValues(func() (stores, error) {
-		return a.open(layout, withSyncTTL(settings, math.MaxInt64))
+		return a.open(cfg.Settings(), new(time.Duration(math.MaxInt64)))
 	})
 	return &reading{opened: opened, settled: settled, refresh: refresh}, nil
-}
-
-// withSyncTTL returns s with ttl as the sync TTL of every store.
-func withSyncTTL(s docstore.Settings, ttl time.Duration) docstore.Settings {
-	s.SyncTTL = &ttl
-	own := make(map[string]docstore.StoreSettings, len(s.Stores))
-	for name, st := range s.Stores {
-		st.SyncTTL = nil
-		own[name] = st
-	}
-	s.Stores = own
-	return s
 }
 
 // add merges the notices of one docstore call, so that each fact of a store is
@@ -234,7 +220,7 @@ func (r *reading) add(notices []docstore.Notice) {
 			f.Store, f.MovedFrom = n.Store, n.MovedFrom
 		}
 		if f.Cause == nil && n.Cause != nil {
-			f.Cause, f.LastSync = n.Cause, n.LastSync
+			f.Cause, f.LastSync, f.LeftOut = n.Cause, n.LastSync, n.LeftOut
 		}
 		if f.Lacks == nil {
 			f.Lacks = n.Lacks
@@ -248,21 +234,24 @@ func (r *reading) add(notices []docstore.Notice) {
 func (r *reading) dependOnly(st docstore.Store) {
 	for i := range r.found {
 		if n := &r.found[i]; n.Store.Key != st.Key {
-			n.Cause, n.Lacks = nil, nil
+			n.Cause, n.LeftOut, n.Lacks = nil, false, nil
 		}
 	}
 }
 
-// covered returns the registered stores that names address, each once, or all of
-// them when there are no names.
+// covered returns the registered stores that names address, each once, or all that
+// the command covers when there are no names.
 func (r *reading) covered(ctx context.Context, names []string) ([]docstore.Store, error) {
+	if len(names) == 0 && r.ownKind {
+		return ownStores(ctx, r.opened)
+	}
 	all, err := registered(ctx, r.opened)
 	if err != nil || len(names) == 0 {
 		return all, err
 	}
 	var out []docstore.Store
 	for _, name := range names {
-		st, ok := config.Addressed(name, all)
+		st, ok := addressed(name, all)
 		if ok && !slices.ContainsFunc(out, func(o docstore.Store) bool { return o.Key == st.Key }) {
 			out = append(out, st)
 		}
@@ -299,7 +288,8 @@ func (r *reading) finish(ctx context.Context, rep reply, err error, cover []stri
 	var failed []attempt
 	if r.refresh {
 		for i, n := range found {
-			if n.Cause != nil {
+			// A store that was left out did not fail to sync, and has its own notice.
+			if n.Cause != nil && !n.LeftOut {
 				failed = append(failed, attempt{store: n.Store, err: n.Cause})
 				found[i] = withoutStale(n)
 			}
@@ -392,8 +382,7 @@ func (r *reading) schema(ctx context.Context, store string) (schema docformat.Sc
 func schemaUnknown(store string, unusable error) render.Notice {
 	reason := docstore.CodeStoreConfigInvalid.String() + ": " + unusable.Error()
 	if isCoded(unusable) {
-		p := fault.Payload(unusable)
-		reason = p.Code + ": " + p.Message + "; fix: " + p.Fix
+		reason = render.Reason(unusable)
 	}
 	return render.Noticef(render.TokenIncomplete, "the schema of store %s is not known: %s", store, reason)
 }

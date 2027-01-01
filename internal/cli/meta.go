@@ -30,9 +30,14 @@ func (a *app) newMetaGetCmd() *cobra.Command {
 		Short: "Print a document's metadata, or one field of it",
 		Long: `Print a document's metadata as label-value pairs: its address, id, and title;
 its dates, order, aliases, and author; the fields of its store's schema; then
-its attachments, each as name,size,type, and the documents that link to it. A
-value that a checkout on this machine has staged is shown beside the committed
-one.
+its attachments, each as name,size,type. A value that a checkout on this machine
+has staged is shown beside the committed one.
+
+Then each linked document has a line of its own, as address,kind,title. One that
+this document links to, or that a staged change links to, has the label
+<field> (outgoing), and one that links to it <field> (incoming). A linked document
+can be of any kind. An id alone, with no kind or title, is in no store on this
+machine, unless an incomplete: notice names it.
 
 With a field, print only its committed value, exactly, with one line for each
 item of a list. A staged: notice tells of a staged change, and --staged prints
@@ -76,7 +81,7 @@ func (a *app) metaGet(ctx context.Context, document string, refresh, links bool,
 	found, _ := resultOf(m, err)
 	r.add(found.Notices)
 	if err != nil {
-		return r.finish(ctx, reply{}, err, cover)
+		return r.finish(ctx, reply{}, otherTool(err), cover)
 	}
 	switch {
 	case links && !m.New && m.Document.ID != "":
@@ -149,33 +154,67 @@ func (r *reading) metaAll(ctx context.Context, m docstore.Metadata) (reply, erro
 		out = append(out, [2]string{"attachment", att.Name + "," + size + "," + att.MediaType})
 	}
 
+	outgoing, linked, notices := outgoingLinks(m)
+	out = append(out, outgoing...)
+
 	links := slices.Clone(m.BackLinks)
 	slices.SortFunc(links, func(a, b docstore.BackLinks) int { return cmp.Compare(a.Field, b.Field) })
 	if !m.New {
 		r.named = append(r.named, m.Store)
 	}
-	var linking []string
 	for _, l := range links {
-		var names []string
-		for _, d := range l.Documents {
-			names = append(names, documentName(d.Address, d.ID))
+		docs := slices.Clone(l.Documents)
+		slices.SortFunc(docs, func(a, b docstore.DocumentRef) int {
+			return cmp.Compare(documentName(a.Address, a.ID), documentName(b.Address, b.ID))
+		})
+		for _, d := range docs {
+			linked = append(linked, documentName(d.Address, d.ID))
+			out = append(out, [2]string{l.Field + " (incoming)", linkedDocument(d)})
 		}
-		if len(names) == 0 {
-			continue
-		}
-		slices.Sort(names)
-		linking = append(linking, names...)
-		out = append(out, [2]string{l.Field + " (incoming)", strings.Join(names, ",")})
 	}
 
-	var notices []render.Notice
-	if m.BackLinksErr != nil {
-		notices = append(notices, render.Noticef(render.TokenIncomplete, "links from some stores may be missing: %v", m.BackLinksErr))
+	if m.LinksErr != nil {
+		notices = append(notices, render.Noticef(render.TokenIncomplete, "links from some stores may be missing: %v", m.LinksErr))
 	}
-	if err := r.nameAll(ctx, linking); err != nil {
+	if err := r.nameAll(ctx, linked); err != nil {
 		return reply{notices: notices}, err
 	}
 	return reply{out: out, notices: notices}, nil
+}
+
+// linkedDocument is one end of a link, with the title last because it can hold a
+// comma.
+func linkedDocument(d docstore.DocumentRef) string {
+	return documentName(d.Address, d.ID) + "," + d.Kind + "," + d.Title
+}
+
+// outgoingLinks returns a line for each document that m names, committed or
+// staged, the names they print, and a notice for each id that may be of a document
+// in a store that could not be read.
+func outgoingLinks(m docstore.Metadata) (out render.Pairs, names []string, notices []render.Notice) {
+	var unknown []string
+	for _, f := range m.Fields {
+		var seen []string
+		for _, l := range slices.Concat(f.Links, f.StagedLinks) {
+			if slices.Contains(seen, l.ID) {
+				continue
+			}
+			seen = append(seen, l.ID)
+			names = append(names, documentName(l.Address, l.ID))
+			out = append(out, [2]string{f.Name + " (outgoing)", linkedDocument(l.DocumentRef)})
+
+			// A document that was found has a kind, even where its path has no address.
+			cause := l.Err
+			if cause == nil && l.Kind == "" {
+				cause = m.LinksErr
+			}
+			if cause != nil && !slices.Contains(unknown, l.ID) {
+				unknown = append(unknown, l.ID)
+				notices = append(notices, render.Noticef(render.TokenIncomplete, "whether document %s exists is not known, since some store could not be read: %v", l.ID, cause))
+			}
+		}
+	}
+	return out, names, notices
 }
 
 // besideStaged is a field's committed value, with the staged change beside it.

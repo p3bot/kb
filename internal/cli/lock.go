@@ -32,8 +32,8 @@ func (a *app) newLockListCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list [<store>]",
 		Short: "List the locks of documents",
-		Long: `List the locks of a store, or of every store, oldest first, as tab-separated
-values with no header: ` + strings.Join(lockFields, ", ") + `.
+		Long: `List the locks of a store, or of every store of documents, oldest first, as
+tab-separated values with no header: ` + strings.Join(lockFields, ", ") + `.
 
 The kind is checkout for a document being edited, or command for one that a
 command is changing. The address is empty when no document has the id. A problem
@@ -45,7 +45,7 @@ Locks are read from each store's host, never from this machine's copy.`,
 		Args: arguments(nil, "<store>"),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
 			if len(args) > 0 && args[0] == "" {
-				return reply{}, fault.CodeInvalidArgument.New("the store is empty", "name a store, or leave the argument out to list the locks of every store")
+				return reply{}, fault.CodeInvalidArgument.New("the store is empty", "name a store, or leave the argument out to list the locks of every store of documents")
 			}
 			return a.lockList(ctx, args, fields)
 		}),
@@ -79,7 +79,7 @@ func (a *app) lockList(ctx context.Context, args, fields []string) (reply, error
 			return r.finish(ctx, reply{}, err, nil)
 		}
 	} else {
-		all, listErr := registered(ctx, r.opened)
+		all, listErr := ownStores(ctx, r.opened)
 		if listErr != nil {
 			return reply{}, listErr
 		}

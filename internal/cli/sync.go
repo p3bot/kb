@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -20,7 +22,11 @@ func (a *app) newSyncCmd() *cobra.Command {
 		Short: "Bring stores up to date with their hosts",
 		Long: `Sync the stores named, or every store, whatever their sync-ttl. Each is listed as
 tab-separated values with no header: its name, ok or failed, and when it last
-synced. A store on this machine only has nothing to sync.`,
+synced. A store on this machine only has nothing to sync.
+
+An unregistered: notice names a directory of a synced repository that holds a store
+which this machine has not registered from there. The store may have been left out on
+purpose, or be a copy of a registered one, so only the user decides what to do.`,
 		Example: `  kb sync
   kb sync acme docs`,
 		Args: cobra.ArbitraryArgs,
@@ -41,18 +47,18 @@ func (a *app) newReindexCmd() *cobra.Command {
 }
 
 func (a *app) sync(ctx context.Context, args []string) (reply, error) {
-	_, opened, err := a.openStores()
+	opened, err := a.openStores()
 	if err != nil {
 		return reply{}, err
 	}
-	outcomes, err := opened.Sync(ctx, args...)
-	outcomes, ok := resultOf(outcomes, err)
+	all, err := opened.Sync(ctx, args...)
+	all, ok := resultOf(all, err)
 	if !ok {
 		return reply{}, err
 	}
-	tried := make([]attempt, len(outcomes))
+	tried := make([]attempt, len(all.Stores))
 	var found []docstore.Notice
-	for i, o := range outcomes {
+	for i, o := range all.Stores {
 		tried[i] = attempt{store: o.Store, synced: o.LastSync, err: o.Err}
 		found = append(found, withoutStale(docstore.Notice{Store: o.Store, MovedFrom: o.MovedFrom, LastSync: o.LastSync, Cause: o.Err}))
 	}
@@ -64,11 +70,26 @@ func (a *app) sync(ctx context.Context, args []string) (reply, error) {
 	if err == nil {
 		err = rolledUp
 	}
-	return reply{out: out, notices: append(append(render.StoreNotices(found), failures...), aliasedAttempts(tried)...)}, err
+	return reply{out: out, notices: slices.Concat(render.StoreNotices(found), failures, unregistered(all), aliasedAttempts(tried))}, err
+}
+
+// unregistered names the directories that a sync found to hold a store and that no
+// store is registered from. A copy has the name of a registered store, so the
+// notice is of the directory and never says that the store is missing.
+func unregistered(all docstore.Synced) []render.Notice {
+	var out []render.Notice
+	for _, u := range all.Unregistered {
+		out = append(out, render.Noticef(render.TokenUnregistered, "directory %q of %s holds a store named %s, of kind %s, and this machine has no store registered from that directory; what to do about it is the user's decision: %s",
+			u.Directory, u.Repo, u.Name, u.Kind.Name, u.Fix))
+	}
+	if all.UnregisteredErr != nil {
+		out = append(out, render.Noticef(render.TokenIncomplete, "directories that hold an unregistered store may be missing from what this names: %v", all.UnregisteredErr))
+	}
+	return out
 }
 
 func (a *app) reindex(ctx context.Context, _ []string) (reply, error) {
-	_, opened, err := a.openStores()
+	opened, err := a.openStores()
 	if err != nil {
 		return reply{}, err
 	}
@@ -98,10 +119,14 @@ func (a *app) reindex(ctx context.Context, _ []string) (reply, error) {
 
 // attempt is how a command that tries every store ended for one of them.
 type attempt struct {
-	store  docstore.Store
+	store docstore.Store
+	// label names what was tried where there is no registered store.
+	label  string
 	synced time.Time
 	err    error
 }
+
+func (t attempt) name() string { return cmp.Or(t.store.AddressName, t.label) }
 
 func attemptTable(tried []attempt, columns ...string) (output.Table, error) {
 	selected, err := render.Fields(nil, columns, columns)
@@ -113,7 +138,7 @@ func attemptTable(tried []attempt, columns ...string) (output.Table, error) {
 		if t.err != nil {
 			result = "failed"
 		}
-		return map[string]any{"name": t.store.AddressName, "result": result, "synced": render.Time(t.synced)}
+		return map[string]any{"name": t.name(), "result": result, "synced": render.Time(t.synced)}
 	}), nil
 }
 
@@ -140,7 +165,7 @@ func rollUpSync(requested int, tried []attempt) ([]render.Notice, error) {
 	})
 }
 
-// rollUp returns one notice of token for each store of tried that failed, and
+// rollUp returns one notice of token for each of tried that failed, and
 // the command's error over the number of stores requested.
 func rollUp(requested int, tried []attempt, token render.Token, r fault.Rollup) ([]render.Notice, error) {
 	var notices []render.Notice
@@ -150,9 +175,8 @@ func rollUp(requested int, tried []attempt, token render.Token, r fault.Rollup) 
 			continue
 		}
 		err := withCode(t.err)
-		p := fault.Payload(err)
-		notices = append(notices, render.Noticef(token, "%s: %s: %s; fix: %s", t.store.AddressName, p.Code, p.Message, p.Fix))
-		failures = append(failures, fault.ItemFailure{Item: t.store.AddressName, Err: err})
+		notices = append(notices, render.Noticef(token, "%s: %s", t.name(), render.Reason(err)))
+		failures = append(failures, fault.ItemFailure{Item: t.name(), Err: err})
 	}
 	return notices, r.Err(requested, failures)
 }

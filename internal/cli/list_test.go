@@ -151,7 +151,7 @@ func TestListFields(t *testing.T) {
 		"Accepted: address, id, title, name, path, modified, author, created, changed, order, aliases, status, summary, tags, related\n")
 
 	// Only the schemas of the stores covered count.
-	commitFile(l.machine, l.dirs["beta"], "config.cue", "name: \"beta\"\nfields: colour: type: \"text\"\n")
+	commitFile(l.machine, l.dirs["beta"], "config.cue", documentConfig+"name: \"beta\"\nfields: colour: type: \"text\"\n")
 	l.want("\n\n", "", "list", "--fields", "colour")
 	l.want("", "", "list", "beta:", "--fields", "colour")
 	l.fails("INVALID_FIELDS", 2, "list", "acme:", "--fields", "colour")
@@ -159,7 +159,7 @@ func TestListFields(t *testing.T) {
 	l.fails("INVALID_FIELDS", 2, "list", "beta:", "--fields", "status")
 
 	// A schema that is not known could declare any name.
-	commitFile(l.machine, l.dirs["beta"], "config.cue", "name: 1\n")
+	commitFile(l.machine, l.dirs["beta"], "config.cue", documentConfig+"name: \"beta\"\nfields: 1\n")
 	l.want("draft\n\n", "", "list", "--fields", "status")
 	got := l.run("list", "acme:", "--fields", "status")
 	hasNot(t, got, "incomplete:")
