@@ -14,7 +14,7 @@ How a command builds what it prints. The identifiers are in `internal/cli` and `
 - Content that must be exact is `render.Raw`, or `render.Lines` for the values of a field
 - Join a list with commas before it is rendered. Print times with `render.Time` and durations with `duration.Format`
 - Name a document with `documentName`: its address, or its id when it has none, as a document never committed has. `meta get` prints the id as that document's `address` too
-- Print a store by its `AddressName`. When that is its alias, an address printed with it is not portable, so add `render.Aliased` for the stores of the addresses printed. `kb store list` and `kb store get` are the exception: they print the real name and the alias as separate fields and no document address, so they take no `aliased:` notice. Nor does `kb store forget`, since the alias is gone: its `removed:` notice gives the real name
+- Print a store by its `AddressName`. When that is its alias, an address printed with it is not portable, so add `render.Aliased` for the stores of the addresses printed. The name of a store in `kb list` is its address too, so it counts as one. `kb store list` and `kb store get` are the exception: they print the real name and the alias as separate fields and no document address, so they take no `aliased:` notice. Nor does `kb store forget`, since the alias is gone: its `removed:` notice gives the real name
 
 ## Notices
 

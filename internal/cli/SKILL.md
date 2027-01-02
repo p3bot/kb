@@ -12,6 +12,8 @@ description: >-
 
 - stdout is only the data asked for: text, a path, an address, or TSV with no header. stderr has `<token>: <message>` notices, hints, and the error block, whose `Fix:` is the next action. Read both
 - Name a document by its address, such as `acme:designs/login`, or its full id. Only `get`, `meta get`, `lock get`, and `checkout` also take a unique fragment of the path
+- `kb list` finds by address or full id, `kb search` by content. A filter with a store looks at one level, like a path; one without a store, such as `login`, finds part of a name at every level of every store
+- To list a directory, end it in `/`: `acme:designs/`. Without it, `acme:designs` also matches `acme:designs-old/`
 - A move changes a document's address and never its id. In a reference kept outside the store, such as a ticket, save the id, which `kb meta get <document> id` prints
 - If `resolved:` shows another address than a saved one, the saved address no longer names that document. Tell the user; the text may not be the one meant
 - Checkouts are under `~/.agents/p3bot`. If an edit there is refused, ask the user to allow that directory for you. Never copy the file elsewhere to edit it
@@ -21,7 +23,7 @@ description: >-
 ```
 kb store list [--fields name,backend,repo,alias,last_sync,kind,directory]
 kb store get <store>
-kb list [<store>:[<dir>]] [--recursive] [--limit 25] [--next <token>] [--fields address,title,status] [--refresh]
+kb list [<filter>] [--tree] [--limit 25] [--next <token>] [--fields address,title,status] [--refresh]
 kb search <terms>... [--store <store>]... [--limit 10] [--next <token>] [--fields address,title] [--refresh]
 kb get <document> [<attachment>] [--refresh] # an attachment prints the path of a copy
 kb meta get <document> [<field>] [--staged] [--refresh]
@@ -80,7 +82,7 @@ kb config unset <key>
 
 ## Workflows
 
-find: `kb store list` -> `kb list <store>:` | `kb search <terms>` -> `kb get <document>`
+find: `kb store list` -> `kb list <store>:` | `kb list <part of a name>` | `kb search <terms>` -> `kb get <document>`
 edit: `kb checkout <document>` -> edit the file -> `kb meta set <document> <field> <value>` if its metadata changes -> `kb diff <path>` -> `kb checkin <path>`
 create: `kb create <store>:<dir>/<name> [--meta <field>=<value>]...` -> write the file -> `kb checkin <path>`
 create from finished text: `kb create <store>:<dir>/<name> --file <file> [--meta <field>=<value>]...`

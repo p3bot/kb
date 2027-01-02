@@ -34,7 +34,7 @@ func (a *app) diff(ctx context.Context, path string) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	r, err := a.openReading(false)
+	r, err := a.openReading()
 	if err != nil {
 		return reply{}, err
 	}
@@ -42,7 +42,7 @@ func (a *app) diff(ctx context.Context, path string) (reply, error) {
 	found, _ := resultOf(d, err)
 	notices, hints := r.finished(found.CheckoutInfo, found.Rebase, err != nil)
 	if err != nil {
-		return r.finish(ctx, reply{notices: notices, hints: hints}, err, nil)
+		return r.finish(ctx, reply{notices: notices, hints: hints}, err)
 	}
 	if d.Staged {
 		notices = append(notices, stagedFields(r.checkoutName(d.CheckoutInfo), d.StagedFields))
@@ -50,7 +50,7 @@ func (a *app) diff(ctx context.Context, path string) (reply, error) {
 	if d.Unchanged {
 		notices = append(notices, render.Noticef(render.TokenUnchanged, "neither the files nor the metadata changed, so a checkin would commit nothing"))
 	}
-	return r.finish(ctx, reply{out: render.Raw(d.Text), notices: notices, hints: hints}, nil, nil)
+	return r.finish(ctx, reply{out: render.Raw(d.Text), notices: notices, hints: hints}, nil)
 }
 
 // finished returns the notices and hints of the interrupted rebase that a command finished
@@ -96,7 +96,7 @@ func (a *app) attach(ctx context.Context, path, file, name string) (reply, error
 	if err != nil {
 		return reply{}, err
 	}
-	r, err := a.openReading(false)
+	r, err := a.openReading()
 	if err != nil {
 		return reply{}, err
 	}
@@ -107,5 +107,5 @@ func (a *app) attach(ctx context.Context, path, file, name string) (reply, error
 	if err == nil {
 		rep.out = render.Value(added.Link)
 	}
-	return r.finish(ctx, rep, err, nil)
+	return r.finish(ctx, rep, err)
 }

@@ -57,7 +57,7 @@ func (a *app) create(ctx context.Context, address, file string, meta []string) (
 		return reply{}, err
 	}
 	if file == "" {
-		r, err := a.openReading(false)
+		r, err := a.openReading()
 		if err != nil {
 			return reply{}, err
 		}
@@ -74,7 +74,7 @@ func (a *app) create(ctx context.Context, address, file string, meta []string) (
 	if err != nil {
 		return reply{}, err
 	}
-	r, err := a.openReading(false)
+	r, err := a.openReading()
 	if err != nil {
 		return reply{}, err
 	}

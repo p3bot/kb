@@ -59,7 +59,7 @@ func (a *app) lockList(ctx context.Context, args, fields []string) (reply, error
 	if err != nil {
 		return reply{}, err
 	}
-	r, err := a.openReading(false)
+	r, err := a.openReading()
 	if err != nil {
 		return reply{}, err
 	}
@@ -76,7 +76,7 @@ func (a *app) lockList(ctx context.Context, args, fields []string) (reply, error
 	var failures []render.Notice
 	if len(args) > 0 {
 		if err := list(args[0]); err != nil {
-			return r.finish(ctx, reply{}, err, nil)
+			return r.finish(ctx, reply{}, err)
 		}
 	} else {
 		all, listErr := ownStores(ctx, r.opened)
@@ -87,7 +87,7 @@ func (a *app) lockList(ctx context.Context, args, fields []string) (reply, error
 		for _, st := range all {
 			storeErr := list(st.AddressName)
 			if ctx.Err() != nil {
-				return r.finish(ctx, reply{}, cmp.Or(storeErr, ctx.Err()), nil)
+				return r.finish(ctx, reply{}, cmp.Or(storeErr, ctx.Err()))
 			}
 			if storeErr != nil {
 				r.named = append(r.named, st)
@@ -114,7 +114,7 @@ func (a *app) lockList(ctx context.Context, args, fields []string) (reply, error
 		}
 		return cells
 	})
-	return r.finish(ctx, reply{out: out, notices: failures}, err, nil)
+	return r.finish(ctx, reply{out: out, notices: failures}, err)
 }
 
 // lockPairs is the labels of a document's lock and their values. The values of
@@ -166,7 +166,7 @@ whose document does not exist is accepted too.`,
   kb lock get k7m2p9x4qa`,
 		Args: arguments([]string{"<document>"}),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
-			r, err := a.openReading(false)
+			r, err := a.openReading()
 			if err != nil {
 				return reply{}, err
 			}
@@ -174,7 +174,7 @@ whose document does not exist is accepted too.`,
 			found, _ := resultOf(state, err)
 			r.add(found.Notices)
 			if err != nil {
-				return r.finish(ctx, reply{}, withoutResult(err), nil)
+				return r.finish(ctx, reply{}, withoutResult(err))
 			}
 			r.named = append(r.named, state.Store)
 			name := documentName(state.Address, state.ID)
@@ -185,7 +185,7 @@ whose document does not exist is accepted too.`,
 			if state.Lock == nil {
 				notices = append(notices, render.Noticef(render.TokenUnlocked, "%s is not locked", name))
 			}
-			return r.finish(ctx, reply{out: lockPairs(state.Store, state.Address, state.ID, state.Lock), notices: notices}, nil, nil)
+			return r.finish(ctx, reply{out: lockPairs(state.Store, state.Address, state.ID, state.Lock), notices: notices}, nil)
 		}),
 	}
 }
@@ -221,7 +221,7 @@ func userDecides(document string) string {
 }
 
 func (a *app) lockRelease(ctx context.Context, document string) (reply, error) {
-	r, err := a.openReading(false)
+	r, err := a.openReading()
 	if err != nil {
 		return reply{}, err
 	}
@@ -236,7 +236,7 @@ func (a *app) lockRelease(ctx context.Context, document string) (reply, error) {
 		if fault.Payload(withCode(err)).Transient() {
 			err = withFix(err, check)
 		}
-		return r.finish(ctx, reply{interrupted: check}, err, nil)
+		return r.finish(ctx, reply{interrupted: check}, err)
 	}
 	name := documentName(released.Address, released.ID)
 	if released.Address != (docaddress.Address{}) {
@@ -246,7 +246,7 @@ func (a *app) lockRelease(ctx context.Context, document string) (reply, error) {
 	if released.Lock != nil {
 		notice = releasedLock(*released.Lock)
 	}
-	return r.finish(ctx, reply{out: render.Value(name), notices: []render.Notice{notice}}, nil, nil)
+	return r.finish(ctx, reply{out: render.Value(name), notices: []render.Notice{notice}}, nil)
 }
 
 // releasedLock says whose lock was released.

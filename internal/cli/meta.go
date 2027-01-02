@@ -72,22 +72,21 @@ the value that the next checkin would leave.
 // metaGet replies with what show makes of a document's metadata. links reports
 // that show prints the document's back-links.
 func (a *app) metaGet(ctx context.Context, document string, refresh, links bool, show func(*reading, docstore.Metadata) (reply, error)) (reply, error) {
-	r, err := a.openReading(refresh)
+	r, err := a.openRefreshable(refresh, covers(document))
 	if err != nil {
 		return reply{}, err
 	}
-	cover := covers(document)
 	m, err := r.opened.MetaGet(ctx, a.input(ctx, document))
 	found, _ := resultOf(m, err)
 	r.add(found.Notices)
 	if err != nil {
-		return r.finish(ctx, reply{}, otherTool(err), cover)
+		return r.finish(ctx, reply{}, otherTool(err))
 	}
 	switch {
 	case links && !m.New && m.Document.ID != "":
 		// Its back-links were read from every store.
-		cover = nil
-	case !links && cover != nil:
+		r.cover = coverage{}
+	case !links && len(r.cover.names) > 0:
 		// docstore reads the back-links all the same.
 		r.dependOnly(m.Store)
 	}
@@ -100,7 +99,7 @@ func (a *app) metaGet(ctx context.Context, document string, refresh, links bool,
 	}
 	shown, err := show(r, m)
 	shown.notices = append(notices, shown.notices...)
-	return r.finish(ctx, shown, err, cover)
+	return r.finish(ctx, shown, err)
 }
 
 // metaLabels are the labels of one value that are not fields of the row.

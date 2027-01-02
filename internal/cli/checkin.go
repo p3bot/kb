@@ -41,7 +41,7 @@ A new document takes its name from its file, <id>-<name>.md.
 			if err != nil {
 				return reply{}, err
 			}
-			r, err := a.openReading(false)
+			r, err := a.openReading()
 			if err != nil {
 				return reply{}, err
 			}
@@ -55,7 +55,7 @@ A new document takes its name from its file, <id>-<name>.md.
 func (r *reading) checkedIn(ctx context.Context, done docstore.CheckedIn, err error) (reply, error) {
 	done, ok := resultOf(done, err)
 	if !ok {
-		return r.finish(ctx, reply{}, err, nil)
+		return r.finish(ctx, reply{}, err)
 	}
 	r.add(done.Notices)
 	var rep reply
@@ -95,7 +95,7 @@ func (r *reading) checkedIn(ctx context.Context, done docstore.CheckedIn, err er
 			v.Checkin.Expand(gitlock.Literal(done.Path)) + " or " + v.Discard.Expand(gitlock.Literal(done.Path)) + "; if it is not, run the command again"
 		err = fault.WithResult(err, nil)
 	}
-	return r.finish(ctx, rep, err, nil)
+	return r.finish(ctx, rep, err)
 }
 
 // checkoutKept reports whether a checkin that returned done and err left its
@@ -201,7 +201,7 @@ func (a *app) discard(ctx context.Context, path string) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	r, err := a.openReading(false)
+	r, err := a.openReading()
 	if err != nil {
 		return reply{}, err
 	}
@@ -218,5 +218,5 @@ func (a *app) discard(ctx context.Context, path string) (reply, error) {
 	if gone.New {
 		notices = append(notices, render.Noticef(render.TokenNew, "document %s was never saved", gone.ID))
 	}
-	return r.finish(ctx, reply{out: render.Value(name), notices: notices}, nil, nil)
+	return r.finish(ctx, reply{out: render.Value(name), notices: notices}, nil)
 }

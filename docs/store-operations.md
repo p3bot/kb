@@ -6,7 +6,8 @@ How kb's commands call docstore and report what it found. The identifiers are in
 
 - Every document argument, order targets included, goes to docstore through `app.input`
 - The cwd's git remote only orders the candidates of an ambiguous input. It is read with a time limit, only for an input that names no store, and a failure to read it is a `--debug` line
-- kb passes docstore its kind from `documentKind`. A command that names no store covers the stores of that kind, and passes over the others with no notice. docstore does so for a list and a search. Where kb goes through the stores itself it uses `ownStores`, or `reading.ownKind`. A store whose kind cannot be read is among them. A lookup that names no store covers every kind, since its text can be an id of another
+- kb passes docstore its kind from `documentKind`. A command that names no store covers the stores of that kind, and passes over the others with no notice. docstore does so for a list and a search. Where kb goes through the stores itself it uses `ownStores`, or a `coverage` with `ownKind`. A store whose kind cannot be read is among them. A lookup that names no store covers every kind, since its text can be an id of another
+- kb passes the filter of `kb list` to docstore as it was typed, and `filterCoverage` says which stores it covers. One with a store covers that store alone. One with the shape of an id makes docstore read the stores of every kind, so the count of a failed `--refresh` is of them all, and `--fields` still accepts only the fields of kb's own kind. Any other covers the stores of kb's own kind
 - A document or store of another kind is docstore's `WRONG_KIND`, message and all. `kindTools` holds the tools it names. `otherTool` gives a command that was given a ticket the fix `run tk get <id>`; the lock commands, and those that take the path of a checkout, keep docstore's fix
 
 ## What was found of the stores
@@ -17,7 +18,7 @@ A command on documents gathers the notices of its docstore calls in a `reading` 
 
 - A store counts only when it can affect what is printed: `reading.dependOnly` drops the failures of the others
 - Only the first call of a command syncs a store: read it again through `reading.settled`, as `reading.schema` does
-- Only the document reads take `--refresh`: `list`, `search`, `get`, and `meta get`. `create`, `checkout`, `checkin`, `discard`, `diff`, `attach`, `move`, `delete`, `order`, the `meta` writes, and the lock commands use the same `reading`, always without it
+- Only the document reads take `--refresh`: `list`, `search`, `get`, and `meta get`. They open the stores with `openRefreshable`, which takes the `coverage` that a failed refresh is counted over. `create`, `checkout`, `checkin`, `discard`, `diff`, `attach`, `move`, `delete`, `order`, the `meta` writes, and the lock commands use the same `reading`, from `openReading`, always without it
 - Under `--refresh` a store served stale is a failure, whose error replaces the result, `NOT_FOUND`, `AMBIGUOUS`, and a refused field name, since only a fresh read settles those. Any other error stands. Wrap `errNoField` in a refusal that a stale schema could cause
 
 ## Writes and checkouts

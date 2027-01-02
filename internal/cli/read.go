@@ -54,27 +54,27 @@ func (a *app) get(ctx context.Context, args []string, refresh bool) (reply, erro
 	if len(args) > 1 && args[1] == "" {
 		return reply{}, fault.CodeInvalidArgument.New("the attachment name is empty", "name an attachment, or leave the argument out to print the document")
 	}
-	r, err := a.openReading(refresh)
+	r, err := a.openRefreshable(refresh, covers(args[0]))
 	if err != nil {
 		return reply{}, err
 	}
-	in, cover := a.input(ctx, args[0]), covers(args[0])
+	in := a.input(ctx, args[0])
 	if len(args) > 1 {
 		file, err := r.opened.GetAttachment(ctx, in, args[1])
 		found, _ := resultOf(file, err)
 		r.add(found.Notices)
 		if err != nil {
-			return r.finish(ctx, reply{}, otherTool(err), cover)
+			return r.finish(ctx, reply{}, otherTool(err))
 		}
-		return r.finish(ctx, reply{out: render.Value(file.Path), notices: r.document(file.Resolution, file.Live, nil)}, nil, cover)
+		return r.finish(ctx, reply{out: render.Value(file.Path), notices: r.document(file.Resolution, file.Live, nil)}, nil)
 	}
 	content, err := r.opened.Get(ctx, in)
 	found, _ := resultOf(content, err)
 	r.add(found.Notices)
 	if err != nil {
-		return r.finish(ctx, reply{}, otherTool(err), cover)
+		return r.finish(ctx, reply{}, otherTool(err))
 	}
-	return r.finish(ctx, reply{out: render.Raw(content.Body), notices: r.document(content.Resolution, content.Live, nil)}, nil, cover)
+	return r.finish(ctx, reply{out: render.Raw(content.Body), notices: r.document(content.Resolution, content.Live, nil)}, nil)
 }
 
 // document returns the notices of how the input named the document, and of what
@@ -107,17 +107,23 @@ func documentName(address docaddress.Address, id string) string {
 	return address.String()
 }
 
-// covers returns the store that text, a document or a directory, names, or nil
-// when it names none and every registered store is read.
-func covers(text string) []string {
+// coverage is the stores that a command reads: those that names address, or when
+// there are none every store, with ownKind only those of kb's own kind.
+type coverage struct {
+	names   []string
+	ownKind bool
+}
+
+// covers returns the store that a <document> argument names, or every store.
+func covers(text string) coverage {
 	if docaddress.Classify(text) != docaddress.KindAddress {
-		return nil
+		return coverage{}
 	}
 	addr, err := docaddress.Parse(text)
 	if err != nil {
-		return nil
+		return coverage{}
 	}
-	return []string{addr.Store()}
+	return coverage{names: []string{addr.Store()}}
 }
 
 // input is text with the remote that orders the candidates of an ambiguous one.
@@ -176,18 +182,21 @@ type reading struct {
 	// has already covered, which does not try to sync it again.
 	settled func() (stores, error)
 	refresh bool
-	// ownKind reports that a command that names no store passes over those of other
-	// kinds.
-	ownKind bool
+	// cover is the stores that a failed refresh is counted over, and whose fields a
+	// listing accepts.
+	cover coverage
 	// found holds one notice for each store.
 	found []docstore.Notice
 	// named is the stores of the addresses that the command prints.
 	named []docstore.Store
 }
 
-// openReading opens the stores for a command on documents. With refresh the command's first call
-// syncs every store that it covers.
-func (a *app) openReading(refresh bool) (*reading, error) {
+// openReading opens the stores for a command on documents that takes no --refresh.
+func (a *app) openReading() (*reading, error) { return a.openRefreshable(false, coverage{}) }
+
+// openRefreshable opens the stores for a command that reads those of cover. With
+// refresh its first call syncs each of them.
+func (a *app) openRefreshable(refresh bool, cover coverage) (*reading, error) {
 	_, cfg, err := a.config()
 	if err != nil {
 		return nil, err
@@ -203,7 +212,7 @@ func (a *app) openReading(refresh bool) (*reading, error) {
 	settled := sync.OnceValues(func() (stores, error) {
 		return a.open(cfg.Settings(), new(time.Duration(math.MaxInt64)))
 	})
-	return &reading{opened: opened, settled: settled, refresh: refresh}, nil
+	return &reading{opened: opened, settled: settled, refresh: refresh, cover: cover}, nil
 }
 
 // add merges the notices of one docstore call, so that each fact of a store is
@@ -239,18 +248,17 @@ func (r *reading) dependOnly(st docstore.Store) {
 	}
 }
 
-// covered returns the registered stores that names address, each once, or all that
-// the command covers when there are no names.
-func (r *reading) covered(ctx context.Context, names []string) ([]docstore.Store, error) {
-	if len(names) == 0 && r.ownKind {
+// covered returns the registered stores of cover, each once.
+func (r *reading) covered(ctx context.Context, cover coverage) ([]docstore.Store, error) {
+	if len(cover.names) == 0 && cover.ownKind {
 		return ownStores(ctx, r.opened)
 	}
 	all, err := registered(ctx, r.opened)
-	if err != nil || len(names) == 0 {
+	if err != nil || len(cover.names) == 0 {
 		return all, err
 	}
 	var out []docstore.Store
-	for _, name := range names {
+	for _, name := range cover.names {
 		st, ok := addressed(name, all)
 		if ok && !slices.ContainsFunc(out, func(o docstore.Store) bool { return o.Key == st.Key }) {
 			out = append(out, st)
@@ -263,12 +271,12 @@ func (r *reading) covered(ctx context.Context, names []string) ([]docstore.Store
 func (r *reading) nameAll(ctx context.Context, texts []string) error {
 	var names []string
 	for _, text := range texts {
-		names = append(names, covers(text)...)
+		names = append(names, covers(text).names...)
 	}
 	if len(names) == 0 {
 		return nil
 	}
-	found, err := r.covered(ctx, names)
+	found, err := r.covered(ctx, coverage{names: names})
 	r.named = append(r.named, found...)
 	return err
 }
@@ -278,12 +286,11 @@ func (r *reading) nameAll(ctx context.Context, texts []string) error {
 var errNoField = errors.New("no such field")
 
 // finish adds what the read found of the stores to rep, the reply of a command
-// that ended with err. cover is the names of the stores the command read, or
-// none for every store.
+// that ended with err.
 //
 // A refresh that did not reach the head of every store fails, and its error takes
 // the place of a result and of an error that only a fresh read could settle.
-func (r *reading) finish(ctx context.Context, rep reply, err error, cover []string) (reply, error) {
+func (r *reading) finish(ctx context.Context, rep reply, err error) (reply, error) {
 	found := slices.Clone(r.found)
 	var failed []attempt
 	if r.refresh {
@@ -306,7 +313,7 @@ func (r *reading) finish(ctx context.Context, rep reply, err error, cover []stri
 		return rep, err
 	}
 	// The count is of the stores asked for, and a failed store is one of them.
-	requested, listErr := r.covered(ctx, cover)
+	requested, listErr := r.covered(ctx, r.cover)
 	failures, rolledUp := rollUpSync(len(requested), failed)
 	out := reply{notices: append(notices, failures...)}
 	if err != nil && !settledByRefresh(err) {

@@ -24,7 +24,7 @@ Sessions use short-lived signed tokens.
 
 - **Safe with many agents.** An agent checks a document out, edits the copy, and checks it in. Locks and checks against the latest version keep two agents, or two machines, from overwriting each other.
 - **Your documents stay yours.** A store is a directory of markdown files in a git repository you control, on GitHub or on one machine only. Every save is a commit, so you have the full history.
-- **Findable.** Search the text of every store at once, or list a directory in the order you choose.
+- **Findable.** Search the text of every store at once, find a document or directory by part of its name, or list a directory in the order you choose.
 - **Links that last.** Each document has an id that survives renames and moves. Documents can name each other, and kb shows the links in both directions.
 - **Metadata you define.** Each store declares its own fields. A new one starts with status, summary, tags and related documents.
 - **Built for agents.** Output is plain text with no prompts to get stuck on, and errors say what to do next. An included skill teaches your agents the workflow.

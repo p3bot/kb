@@ -204,14 +204,14 @@ A document that is checked out on this machine cannot be moved.
   kb move acme:designs/login acme:archive/login`,
 		Args: arguments([]string{"<document>", "<store>:<dir>/<name>"}),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
-			r, err := a.openReading(false)
+			r, err := a.openReading()
 			if err != nil {
 				return reply{}, err
 			}
 			moved, err := r.opened.Move(ctx, a.input(ctx, args[0]), args[1], nil)
 			found, _ := resultOf(moved, err)
 			rep, err := r.wrote(found.Written, "", err)
-			return r.finish(ctx, rep, err, nil)
+			return r.finish(ctx, rep, err)
 		}),
 	}
 }
@@ -245,7 +245,7 @@ A document that is checked out on this machine cannot be deleted.
 }
 
 func (a *app) delete(ctx context.Context, document string) (reply, error) {
-	r, err := a.openReading(false)
+	r, err := a.openReading()
 	if err != nil {
 		return reply{}, err
 	}
@@ -271,20 +271,20 @@ func (a *app) delete(ctx context.Context, document string) (reply, error) {
 	if found.BackLinksErr != nil {
 		rep.notices = append(rep.notices, render.Noticef(render.TokenIncomplete, "documents of some stores that still name the deleted one may be missing: %v", found.BackLinksErr))
 	}
-	return r.finish(ctx, rep, err, nil)
+	return r.finish(ctx, rep, err)
 }
 
 // change is the reply of a command that changes one field of a document with
 // write.
 func (a *app) change(ctx context.Context, document, field string, write func(stores, docstore.Input) (docstore.Written, error)) (reply, error) {
-	r, err := a.openReading(false)
+	r, err := a.openReading()
 	if err != nil {
 		return reply{}, err
 	}
 	done, err := write(r.opened, a.input(ctx, document))
 	found, _ := resultOf(done, err)
 	rep, err := r.wrote(found, field, err)
-	return r.finish(ctx, rep, err, nil)
+	return r.finish(ctx, rep, err)
 }
 
 // wrote returns what a one-shot write that ended with done and err prints, and

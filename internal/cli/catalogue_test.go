@@ -145,7 +145,7 @@ func TestDrift(t *testing.T) {
 	}
 	// The comment on the line of kb store forget names --force too.
 	for _, gone := range []struct{ command, text, flag string }{
-		{"kb list", " [--recursive]", "recursive"},
+		{"kb list", " [--tree]", "tree"},
 		{"kb store forget", " [--force]", "force"},
 	} {
 		without := slices.Clone(good)

@@ -80,7 +80,7 @@ name and kind cannot change.`,
   kb store config checkout docs`,
 		Args: arguments([]string{"<store>"}),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
-			r, err := a.openReading(false)
+			r, err := a.openReading()
 			if err != nil {
 				return reply{}, err
 			}
@@ -91,7 +91,7 @@ name and kind cannot change.`,
 }
 
 func (a *app) checkout(ctx context.Context, document string) (reply, error) {
-	r, err := a.openReading(false)
+	r, err := a.openReading()
 	if err != nil {
 		return reply{}, err
 	}
@@ -105,7 +105,7 @@ func (r *reading) checkedOut(ctx context.Context, made docstore.Checkout, staged
 	found, _ := resultOf(made, err)
 	r.add(found.Notices)
 	if err != nil {
-		return r.finish(ctx, reply{}, err, nil)
+		return r.finish(ctx, reply{}, err)
 	}
 	name := r.checkoutName(made.CheckoutInfo)
 	about := name
@@ -126,7 +126,7 @@ func (r *reading) checkedOut(ctx context.Context, made docstore.Checkout, staged
 		out:     render.Value(made.Path),
 		notices: notices,
 		hints:   []string{"To save it, run " + vocabulary().Checkin.Expand(gitlock.Literal(made.Path))},
-	}, nil, nil)
+	}, nil)
 }
 
 // checkoutName is how output names what a checkout edits. A store's config.cue
@@ -165,7 +165,7 @@ func (a *app) checkouts(ctx context.Context, fields []string) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	r, err := a.openReading(false)
+	r, err := a.openReading()
 	if err != nil {
 		return reply{}, err
 	}
@@ -197,7 +197,7 @@ func (a *app) checkouts(ctx context.Context, fields []string) (reply, error) {
 		r.named = nil
 	}
 	out := output.NewTable(selected, rows, func(row map[string]any) map[string]any { return row })
-	return r.finish(ctx, reply{out: out, notices: notices}, nil, nil)
+	return r.finish(ctx, reply{out: out, notices: notices}, nil)
 }
 
 // stateUnknown is the state of a checkout that may be stale.

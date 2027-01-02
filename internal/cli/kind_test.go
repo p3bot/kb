@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/p3bot/x/clikit/fault"
+	"github.com/p3bot/x/doc/docaddress"
 	"github.com/p3bot/x/doc/docformat"
 	"github.com/p3bot/x/doc/docstore"
 )
@@ -54,7 +55,13 @@ func TestDocumentOfAnotherKind(t *testing.T) {
 			has(t, l.fails("WRONG_KIND", 2, args...), "Error: "+want.message, "Fix:   "+want.fix+"\n")
 		}
 	}
-	for _, args := range [][]string{{"list", "p3tk:"}, {"search", "login", "--store", "p3tk"}, {"lock", "list", "p3tk"}, {"create", "p3tk:new"}, {"create", "p3tk:new", "--file", "-"}} {
+	for _, id := range []string{ticket, script} {
+		if got, want := l.fails("WRONG_KIND", 2, "list", id), l.run("get", id); got != want {
+			t.Errorf("list %s = %+v, want what get prints, %+v", id, got, want)
+		}
+	}
+	has(t, l.fails("WRONG_KIND", 2, "list", ticket), "Fix:   run tk get "+ticket+"\n")
+	for _, args := range [][]string{{"list", "p3tk:"}, {"list", "p3tk:login"}, {"search", "login", "--store", "p3tk"}, {"lock", "list", "p3tk"}, {"create", "p3tk:new"}, {"create", "p3tk:new", "--file", "-"}} {
 		has(t, l.fails("WRONG_KIND", 2, args...), "Error: store p3tk is of kind ticket,", "use tk, the tool for stores of kind ticket\n")
 	}
 
@@ -125,13 +132,14 @@ func TestListsPassOverOtherKinds(t *testing.T) {
 	tk := l.other("p3tk", ticketKind())
 	ticket := addTo(t, tk, "p3tk:login-page", "# Login page\n")
 	l.want("acme:login\tLogin\n", "", "list")
-	l.want("acme:login\tLogin\n", "", "list", "--recursive", "--refresh")
+	l.want("acme:login\tLogin\n", "", "list", "--tree", "--refresh")
 	l.want("acme:login\tLogin\n", "", "search", "login")
 	l.fails("NOT_FOUND", 3, "get", "login-pa")
 
 	commitFile(l.machine, l.dirs["p3tk"], "config.cue", strings.Replace(l.show("p3tk", "config.cue"), "fields:", "fields: points: type: \"text\"\nfields:", 1)+"\n")
 	hasNot(t, l.fails("INVALID_FIELDS", 2, "list", "--fields", "points"), "points,", "incomplete:")
 	l.fails("INVALID_FIELDS", 2, "search", "login", "--fields", "points")
+	hasNot(t, l.fails("INVALID_FIELDS", 2, "list", id, "--fields", "points"), "points,", "incomplete:")
 
 	l.hold("acme", id, checkoutLock)
 	l.hold("p3tk", ticket, checkoutLock)
@@ -148,13 +156,49 @@ func TestRefreshCountsItsOwnKind(t *testing.T) {
 	t.Parallel()
 	l := newLibrary(t, "acme", "beta")
 	l.add("acme:guide", "# Guide\n")
+	elsewhere := l.add("beta:notes", "# Notes\n")
 	l.other("p3tk", ticketKind())
 	l.stale(stale{notice: docstore.Notice{Cause: errOffline}, failing: []string{"acme"}})
 	for _, args := range [][]string{{"list", "--refresh"}, {"search", "guide", "--refresh"}} {
 		has(t, l.failsNoted("UPSTREAM_ERROR", 75, args...), "Error: 1 of 2 stores not synced: acme (UPSTREAM_ERROR)")
 	}
+	// The store that fails need not be the one with the match.
+	for _, filter := range []string{"gui", "notes"} {
+		has(t, l.failsNoted("UPSTREAM_ERROR", 75, "list", filter, "--refresh"), "Error: 1 of 2 stores not synced: acme (UPSTREAM_ERROR)")
+	}
 	// An id can be of any kind, so its lookup reads every store.
+	for _, filter := range []string{"benchmarks", elsewhere} {
+		has(t, l.failsNoted("UPSTREAM_ERROR", 75, "list", filter, "--refresh"), "Error: 1 of 3 stores not synced")
+	}
 	has(t, l.failsNoted("UPSTREAM_ERROR", 75, "get", "guide", "--refresh"), "Error: 1 of 3 stores not synced")
+}
+
+// unsynced is docstore when the store of another kind cannot be synced, which a
+// listing reads only to look up an id.
+type unsynced struct{ stale }
+
+func (u unsynced) List(ctx context.Context, req docstore.ListRequest) (docstore.Page[docstore.Entry], error) {
+	if docaddress.Classify(req.Filter) != docaddress.KindID {
+		return u.stores.List(ctx, req)
+	}
+	return u.stale.List(ctx, req)
+}
+
+func TestRefreshOfAnotherKindForAnID(t *testing.T) {
+	t.Parallel()
+	l := newLibrary(t, "acme")
+	id := l.add("acme:guide", "# Guide\n")
+	l.other("p3tk", ticketKind())
+	l.open = func(opts docstore.Options) (stores, error) {
+		opened, err := openDocstore(opts)
+		return unsynced{stale{stores: opened, notice: docstore.Notice{Cause: errOffline}, failing: []string{"p3tk"}}}, err
+	}
+	for _, filter := range []string{id, "benchmarks"} {
+		has(t, l.failsNoted("UPSTREAM_ERROR", 75, "list", filter, "--refresh"), "Error: 1 of 2 stores not synced: p3tk (UPSTREAM_ERROR)")
+	}
+	for _, filter := range []string{"guide", "acme:", "acme:gui"} {
+		l.want("acme:guide\tGuide\n", "", "list", filter, "--refresh")
+	}
 }
 
 // A store that cannot be read leaves the others' answer, and is never told as one
@@ -176,7 +220,7 @@ func TestLeftOutStores(t *testing.T) {
 		spoil()
 		for _, refresh := range [][]string{nil, {"--refresh"}} {
 			for stdout, args := range map[string][]string{
-				"acme:guide\tGuide\n": {"list"}, "acme:guide\n": {"search", "guide", "--fields", "address"}, "# Guide\n": {"get", "gui"}, "\n": {"list", "--fields", "status"},
+				"acme:guide\tGuide\n": {"list"}, "guide\n": {"list", "guide", "--fields", "name"}, "acme:guide\n": {"search", "guide", "--fields", "address"}, "# Guide\n": {"get", "gui"}, "\n": {"list", "--fields", "status"},
 			} {
 				got := l.run(append(args, refresh...)...)
 				if got.stdout != stdout || got.exit != 0 || strings.Count(got.stderr, "left_out:") != 1 {
@@ -194,7 +238,9 @@ func TestLeftOutStores(t *testing.T) {
 				t.Errorf("%s: kb %v = %+v, want one left_out notice", code, args, got)
 			}
 		}
-		l.fails(code, 78, "list", "beta:")
+		for _, filter := range []string{"beta:", "beta", "zebra", "benchmarks"} {
+			hasNot(t, l.fails(code, 78, "list", filter), "NOT_FOUND")
+		}
 		commitFile(l.machine, l.dirs["beta"], "config.cue", source+"\n")
 	}
 

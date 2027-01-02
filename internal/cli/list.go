@@ -54,34 +54,55 @@ func (f *listingFlags) paging() (docstore.Paging, error) {
 
 func (a *app) newListCmd() *cobra.Command {
 	var flags listingFlags
-	var recursive bool
+	var tree bool
 	cmd := &cobra.Command{
-		Use:   "list [<store>:[<dir>]]",
-		Short: "List the documents of a directory",
-		Long: `List a directory's subdirectories, each ending in /, then its documents in their
-order, as tab-separated values with no header. With no argument, list the top
-of every store of documents.
+		Use:   "list [<filter>]",
+		Short: "List documents and directories, or find them by name or id",
+		Long: `List the stores, directories, and documents that a filter matches, as
+tab-separated values with no header. With no filter, list the top of every store
+of documents.
 
-A directory exists while it holds a document at any depth; any other is
-NOT_FOUND. The top of an empty store lists nothing.
+kb list finds by address or full id, and kb search by content. A filter with a
+store looks at one level, like a path, and one without a store searches every
+level of every store:
+
+  <store>:<dir>/    what is in the directory; <store>: is the top of the store
+  <store>:<prefix>  the names at that level that start with the prefix
+  <id>              the document with the full id
+  <text>            the names that contain the text; /<text> matches only the
+                    start of a name, and <text>/ only directories
+
+Case is ignored, and no character is a pattern. End a directory in / to list it:
+without the /, a longer name that starts the same matches too.
+
+Each row has a full address, which ends in / for a directory and in : for a
+store. When the only match is a store or a directory, its contents are listed in
+its place. A filter that matches nothing is NOT_FOUND, and an empty store lists
+nothing.
+
+Rows go store by store, in the order of the store's tree: in each directory the
+subdirectories by name, then the documents in their order. With --tree, each
+directory or store listed is followed by everything below it, as full addresses
+and not as a drawn tree.
 
 ` + listingHelp,
-		Example: `  kb list
-  kb list acme:designs --fields address,title,status
-  kb list acme: --recursive --limit 100`,
-		Args: arguments(nil, "<store>:<dir>"),
+		Example: `  kb list acme:designs/ --fields address,title,status
+  kb list login
+  kb list acme: --tree --limit 100`,
+		Args: arguments(nil, "<filter>"),
 		RunE: a.run(func(ctx context.Context, args []string) (reply, error) {
-			req := docstore.ListRequest{Recursive: recursive}
+			req := docstore.ListRequest{Tree: tree}
 			if len(args) > 0 {
 				if args[0] == "" {
-					return reply{}, fault.CodeInvalidArgument.New("the directory is empty", "give store:dir or store:, or leave the argument out to list every store")
+					return reply{}, fault.CodeInvalidArgument.New("the filter is empty",
+						"give store:dir/, store:, a full id, or part of a name, or leave the filter out to list the top of every store")
 				}
-				req.Dir = directory(args[0])
+				req.Filter = args[0]
 			}
 			return a.list(ctx, req, flags)
 		}),
 	}
-	cmd.Flags().BoolVar(&recursive, "recursive", false, "List every document below the directory, and no directories")
+	cmd.Flags().BoolVar(&tree, "tree", false, "List everything below each match, one full address per row")
 	flags.register(cmd, 25)
 	return cmd
 }
@@ -114,16 +135,13 @@ operators.
 	return cmd
 }
 
-// directory returns a directory as docstore takes it, without the "/" that a
-// listing prints after one.
-func directory(text string) string {
-	if docaddress.Classify(text) != docaddress.KindAddress {
-		return text
+// filterCoverage returns the stores that docstore reads for a filter of kb list.
+func filterCoverage(filter string) coverage {
+	if store, _, named := strings.Cut(filter, ":"); named {
+		return coverage{names: []string{store}}
 	}
-	if dir, ok := strings.CutSuffix(text, "/"); ok && !strings.HasSuffix(dir, ":") {
-		return dir
-	}
-	return text
+	// An id is looked up in the stores of every kind.
+	return coverage{ownKind: docaddress.Classify(filter) != docaddress.KindID}
 }
 
 func (a *app) list(ctx context.Context, req docstore.ListRequest, flags listingFlags) (reply, error) {
@@ -131,13 +149,13 @@ func (a *app) list(ctx context.Context, req docstore.ListRequest, flags listingF
 	if req.Paging, err = flags.paging(); err != nil {
 		return reply{}, err
 	}
-	r, err := a.openReading(flags.refresh)
+	r, err := a.openRefreshable(flags.refresh, filterCoverage(req.Filter))
 	if err != nil {
 		return reply{}, err
 	}
 	found, err := r.opened.List(ctx, req)
 	page, _ := resultOf(found, err)
-	return r.listing(ctx, page, err, flags.fields, covers(req.Dir))
+	return r.listing(ctx, page, otherTool(err), flags.fields)
 }
 
 func (a *app) search(ctx context.Context, req docstore.SearchRequest, flags listingFlags) (reply, error) {
@@ -145,7 +163,7 @@ func (a *app) search(ctx context.Context, req docstore.SearchRequest, flags list
 	if req.Paging, err = flags.paging(); err != nil {
 		return reply{}, err
 	}
-	r, err := a.openReading(flags.refresh)
+	r, err := a.openRefreshable(flags.refresh, coverage{names: req.Stores, ownKind: true})
 	if err != nil {
 		return reply{}, err
 	}
@@ -156,24 +174,23 @@ func (a *app) search(ctx context.Context, req docstore.SearchRequest, flags list
 		Notices: carried.Notices,
 	}
 	for _, d := range carried.Items {
-		page.Items = append(page.Items, docstore.Entry{Store: d.Store, Address: d.Address, Document: &d})
+		page.Items = append(page.Items, docstore.Entry{Kind: docstore.EntryDocument, Store: d.Store, Address: d.Address, Document: &d})
 	}
-	return r.listing(ctx, page, err, flags.fields, req.Stores)
+	return r.listing(ctx, page, err, flags.fields)
 }
 
-// listing is the reply for a page of cover's documents, or for err.
-func (r *reading) listing(ctx context.Context, page docstore.Page[docstore.Entry], err error, fields, cover []string) (reply, error) {
-	r.ownKind = true
+// listing is the reply for a page of entries, or for err.
+func (r *reading) listing(ctx context.Context, page docstore.Page[docstore.Entry], err error, fields []string) (reply, error) {
 	r.add(page.Notices)
 	if hasCode(err, fault.CodeCursorInvalid) {
 		err = withFix(err, "run the same command without --next")
 	}
 	if err != nil {
-		return r.finish(ctx, reply{}, err, cover)
+		return r.finish(ctx, reply{}, err)
 	}
-	selected, notices, err := r.columns(ctx, fields, cover)
+	selected, notices, err := r.columns(ctx, fields)
 	if err != nil {
-		return r.finish(ctx, reply{notices: notices}, err, cover)
+		return r.finish(ctx, reply{notices: notices}, err)
 	}
 	names := selected.Names()
 	rowFields := slices.ContainsFunc(names, func(name string) bool { return !slices.Contains(documentFields, name) })
@@ -183,7 +200,8 @@ func (r *reading) listing(ctx context.Context, page docstore.Page[docstore.Entry
 			notices = append(notices, render.Noticef(render.TokenIncomplete, "the metadata of %s cannot be read, so its fields are empty: %s",
 				documentName(e.Address, e.Document.ID), e.Document.RowError))
 		}
-		if undecoded || slices.Contains(names, "address") {
+		// The name of a store is its address too.
+		if undecoded || slices.Contains(names, "address") || e.Kind == docstore.EntryStore && slices.Contains(names, "name") {
 			r.named = append(r.named, e.Store)
 		}
 	}
@@ -191,7 +209,7 @@ func (r *reading) listing(ctx context.Context, page docstore.Page[docstore.Entry
 		out:     output.NewTable(selected, page.Items, listedFields),
 		notices: notices,
 		hints:   []string{render.PageHint(page.Offset, len(page.Items), page.Total, page.Next)},
-	}, nil, cover)
+	}, nil)
 }
 
 // leftOut reports whether the read answered without st.
@@ -200,9 +218,10 @@ func (r *reading) leftOut(st docstore.Store) bool {
 }
 
 // columns returns the fields to print. The schemas of the stores are read only
-// for a name that is not fixed. A store that was left out has no rows, so the fields
+// for a name that is not fixed, and only of kb's own kind, since only their
+// documents are rows. A store that was left out has no rows, so the fields
 // it may declare do not count.
-func (r *reading) columns(ctx context.Context, requested, cover []string) (output.Selection, []render.Notice, error) {
+func (r *reading) columns(ctx context.Context, requested []string) (output.Selection, []render.Notice, error) {
 	accepted := slices.Concat(documentFields, builtinFields)
 	unknown := func() []string {
 		var out []string
@@ -215,7 +234,7 @@ func (r *reading) columns(ctx context.Context, requested, cover []string) (outpu
 	}
 	var notices []render.Notice
 	if len(unknown()) > 0 {
-		read, err := r.covered(ctx, cover)
+		read, err := r.covered(ctx, coverage{names: r.cover.names, ownKind: true})
 		if err != nil {
 			return output.Selection{}, nil, err
 		}
@@ -248,12 +267,16 @@ func (r *reading) columns(ctx context.Context, requested, cover []string) (outpu
 }
 
 func listedFields(e docstore.Entry) map[string]any {
-	if e.Document == nil {
+	switch e.Kind {
+	case docstore.EntryStore:
+		return map[string]any{"address": e.Address.String(), "name": e.Address.String()}
+	case docstore.EntryDirectory:
 		address := ""
 		if e.Address != (docaddress.Address{}) {
 			address = e.Address.String() + "/"
 		}
 		return map[string]any{"address": address, "name": path.Base(e.Dir) + "/", "path": e.Dir + "/"}
+	case docstore.EntryDocument:
 	}
 	d := e.Document
 	cells := make(map[string]any, len(d.Row)+len(documentFields))
